@@ -5,7 +5,7 @@ function renderCart() {
     const cart = getCart();
 
     if (!cart.length) {
-        root.innerHTML = `<div class="done"><h1 style="font-size:44px">Your cart is empty</h1><p class="mute" style="margin:12px 0 24px">Add something you love and it will show up here.</p><a class="cta" href="all_product.html">Start shopping</a></div>`;
+        root.innerHTML = `<div class="done"><h1 style="font-size:24px">Your cart is empty</h1><p class="mute" style="margin:12px 0 24px">Add something you love and it will show up here.</p><a class="cta" href="all_product.html">Start shopping</a></div>`;
         return;
     }
 
@@ -19,10 +19,10 @@ function renderCart() {
         const v = cartLineView(x);
         const note = v.gone ? `<br><span class="mute small" style="color:#ff8a8a">No longer available</span>`
             : (v.stock > 0 && v.stock <= 5 ? `<br><span class="mute small">Only ${v.stock} left</span>` : "");
-        const custom = x.cn ? `<br><span class="line-note">✏️ ${esc(x.cn)}</span>` : "";
+        const custom = isCustomLine(x) ? `<br><span class="line-note">✏️ ${x.cn ? esc(x.cn) : "Customized (details at checkout)"}</span>` : "";
         return `<div class="line"><label class="sel"><input type="checkbox" data-sel="${i}"${isSelected(x) ? " checked" : ""}${v.gone ? " disabled" : ""} aria-label="Select ${esc(v.name)}"></label>` +
             `<a class="t" href="${esc(v.href)}" style="${gradStyle(v)}">${thumbInner(v)}</a>` +
-            `<div class="i"><b>${esc(v.name)}</b><span>${fmt(v.price)} each${v.variant ? " · " + esc(v.variant) : ""}</span>${custom}${note}<br><button class="rm" data-r="${i}">Remove</button></div>` +
+            `<div class="i"><b>${esc(v.name)}</b><span>${fmt(v.price)} each${v.variant ? " · " + esc(v.variant) : ""}</span>${campaignLineTag(x)}${custom}${note}<br><button class="rm" data-r="${i}">Remove</button></div>` +
             `<div class="qty g"><button data-m="${i}" aria-label="Decrease">−</button><span>${x.q}</span><button data-p="${i}" aria-label="Increase">+</button></div>` +
             `<b style="min-width:70px;text-align:right">${fmt(v.price * x.q)}</b></div>`;
     }).join("");
