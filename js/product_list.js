@@ -1,4 +1,4 @@
-const SHOP = { catalog: [], ready: false };
+const SHOP = { catalog: [], ready: false, found: {}, pending: {} };
 const SORTS = {
     "popularity": "Popularity",
     "price-low-high": "Price: Low to High",
@@ -11,7 +11,7 @@ function shopParams() {
 }
 
 function shopPerPage() {
-    return Number(window.SHOP_PER_PAGE) || (window.innerWidth < 768 ? 12 : 18);
+    return Number(window.SHOP_PER_PAGE) || 18;
 }
 
 function setShopParam(key, value, push = false) {
@@ -60,6 +60,23 @@ function priceCap() {
     return Math.max(500, Math.ceil(top / 250) * 250);
 }
 
+/* Server-side search (name, short description, category, slug). The 500-product catalog may miss
+   products, so every search term is also asked from the server once and the hits are merged in. */
+function serverSearch(q) {
+    if (!q || SHOP.found[q] || SHOP.pending[q]) return;
+    SHOP.pending[q] = true;
+    contentGet("/api/ecom/products/?search=" + encodeURIComponent(q) + "&page_size=200")
+        .then(j => (j && j.results && Array.isArray(j.results.data) ? j.results.data : []).map(normalizeApiProduct))
+        .catch(() => [])
+        .then(hits => {
+            const have = new Set(SHOP.catalog.map(p => p.id));
+            hits.forEach(h => { if (!have.has(h.id)) SHOP.catalog.push(h); });
+            SHOP.found[q] = new Set(hits.map(h => h.id));
+            delete SHOP.pending[q];
+            if (((shopParams().get("q") || "").trim().toLowerCase()) === q) renderShop();
+        });
+}
+
 function renderShop() {
     const root = $("#shop-root");
     if (!root || !SHOP.ready) return;
@@ -72,8 +89,10 @@ function renderShop() {
     const sort = shopSort(par);
     const q = (par.get("q") || "").trim().toLowerCase();
 
+    if (q) serverSearch(q);
+    const hits = q ? SHOP.found[q] : null;
     const list = sortProducts(SHOP.catalog.filter(p =>
-        (!cat || catIds.includes(p.categoryId)) && p.price <= max && p.name.toLowerCase().includes(q)), sort);
+        (!cat || catIds.includes(p.categoryId)) && p.price <= max && (!q || p.name.toLowerCase().includes(q) || (hits && hits.has(p.id)))), sort);
 
     const perPage = shopPerPage();
     const pages = Math.max(1, Math.ceil(list.length / perPage));
@@ -94,7 +113,8 @@ function renderShop() {
         `<label><span>Category:</span><select id="shopCategory">${categorySelectHtml(CATEGORY_TREE, cat ? cat.id : "")}</select></label>` +
         `<label><span>Sort by:</span><select id="shopSort">${Object.entries(SORTS).map(([v, l]) => `<option value="${v}"${v === sort ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>` +
         `<span class="mute" id="shopTotal">${list.length} ${list.length === 1 ? "product" : "products"}</span></div>` +
-        `<div class="shop"><aside class="side g"><h4>Category</h4>` +
+        `<button type="button" class="side-toggle ghost g" id="sideToggle" aria-expanded="false">Filters ▾</button>` +
+        `<div class="shop"><aside class="side g" id="shopSide"><h4>Category</h4>` +
         chip(null, "All") + CATEGORY_TREE.map(top => chip(top, top.name) + (top.children || []).map(ch => chip(ch, ch.name, true)).join("")).join("") +
         `<h4>Max price: <span id="mv">${fmt(max)}</span></h4>` +
         `<input type="range" min="500" max="${CAP}" step="250" value="${max}" id="rg" aria-label="Maximum price"></aside>` +
@@ -104,6 +124,11 @@ function renderShop() {
             : `<div class="g panel" style="text-align:center"><h2>No matches</h2><p class="mute">Try a different category, a higher price or another search.</p></div>`) +
         `</section></div>`;
 
+    $("#sideToggle").addEventListener("click", e => {
+        const open = $("#shopSide").classList.toggle("open");
+        e.currentTarget.setAttribute("aria-expanded", String(open));
+        e.currentTarget.textContent = open ? "Filters ▴" : "Filters ▾";
+    });
     $("#shopCategory").addEventListener("change", e => setShopParam("category", e.target.value, true));
     $("#shopSort").addEventListener("change", e => setShopParam("sort", e.target.value === "popularity" ? "" : e.target.value, true));
 

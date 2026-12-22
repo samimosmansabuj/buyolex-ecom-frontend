@@ -67,7 +67,7 @@ async function apiValidateCoupon(codeRaw, subtotal, ctx = {}) {
 
 const apiCheckoutSummary = ({ items, district }) => Live.checkout.summary({ lines: items, district });
 
-async function apiPlaceOrder({ customer, items, coupon, attribution, otp, note }) {
+async function apiPlaceOrder({ customer, items, coupon, attribution, otp, note, customNotes }) {
     const c = customer || {};
     const name = String(c.name || "").trim();
     const address = String(c.address || "").trim();
@@ -76,7 +76,7 @@ async function apiPlaceOrder({ customer, items, coupon, attribution, otp, note }
     if (!isValidPhone(phone)) return fail("Enter a valid Bangladeshi mobile number");
     if (!c.district) return fail("Select your district");
     if (address.length < 5) return fail("Enter your full address");
-    return Live.checkout.place({ customer: { name, phone, address, district: c.district, addressId: c.addressId }, lines: items, coupon, attribution, otp, note });
+    return Live.checkout.place({ customer: { name, phone, address, district: c.district, addressId: c.addressId }, lines: items, coupon, attribution, otp, note, customNotes });
 }
 
 const apiMyOrders = () => Live.orders.list();
@@ -199,19 +199,31 @@ function apiCatalog() {
     const cartLines = Live.cart.lines;
 
     function normList(p) {
-        const price = num(p.discount_price) || num(p.price);
-        const original = num(p.discount_price) ? num(p.price) : 0;
+        let price = num(p.discount_price) || num(p.price);
+        let original = num(p.discount_price) ? num(p.price) : 0;
+        let tag = "", cmp = null;
+        const cl = p.campaign_listing;
+        if (cl && num(cl.campaign_price) > 0) {
+            // an automatic campaign price applies to this product on the store
+            cmp = { slug: cl.campaign_slug, surface: cl.campaign_surface || "ecom", price: num(cl.campaign_price), strike: num(cl.strike_price), badge: cl.badge_text || "" };
+            price = cmp.price;
+            original = cmp.strike > price ? cmp.strike : (original > price ? original : 0);
+            if (cmp.strike > price && cmp.badge) tag = cmp.badge;
+        }
         const cat = p.category && typeof p.category === "object" ? p.category : {};
+        if (window.BXTheme && p.slug && "theme" in p) BXTheme.remember(p.slug, p.theme);   // so the product page can paint its colors instantly
         return cacheProduct({
             id: p.id, slug: p.slug, name: String(p.name || ""), category: cat.name || "", categoryId: cat.id || null,
             price, oldPrice: original > price ? original : null, rating: null,
-            image: abs(p.image), emoji: "", colors: ["#1b8f8a", "#00383b"], tag: "", description: "", specs: {},
-            hasVariants: !!p.has_variants, fromApi: true
+            image: abs(p.image), emoji: "", colors: ["#1b8f8a", "#00383b"], tag, description: "", specs: {},
+            hasVariants: !!p.has_variants, fromApi: true, cmp,
+            customizationMode: p.customization_mode || "", customizationPrice: num(p.customization_price)
         });
     }
 
-    async function productDetail(slug) {
-        const r = await http(`/api/ecom/products/${encodeURIComponent(slug)}/`, { auth: false });
+    async function productDetail(slug, campaign) {
+        const q = campaign ? `?campaign=${encodeURIComponent(campaign)}&surface=campaign_page` : "";
+        const r = await http(`/api/ecom/products/${encodeURIComponent(slug)}/${q}`, { auth: false });
         if (!r.ok || !r.data.status || !r.data.data) return null;
         const d = r.data.data;
         const variants = (d.variants || []).map(v => {
@@ -219,7 +231,11 @@ function apiCatalog() {
             return {
                 id: v.id, attributes: v.attributes || {}, label: variantLabel(v.attributes),
                 price, oldPrice: num(v.discount_price) && num(v.price) > price ? num(v.price) : null,
-                stock: num(v.stock), image: abs(v.image), images: (v.images || []).map(abs).filter(Boolean), isDefault: !!v.is_default
+                stock: num(v.stock), image: abs(v.image), images: (v.images || []).map(abs).filter(Boolean), isDefault: !!v.is_default,
+                customizationPrice: v.customization_price == null ? null : num(v.customization_price),
+                // per-variant content (blank = fall back to the product's own)
+                theme: v.theme || null, title: String(v.title || ""), shortDescription: String(v.short_description || ""),
+                description: String(v.description || ""), customizationFields: Array.isArray(v.customization_fields) ? v.customization_fields : []
             };
         });
         const price = num(d.discount_price) || num(d.price);
@@ -232,8 +248,11 @@ function apiCatalog() {
             features: d.features || [], faqs: d.faqs || [], reviews: d.reviews || [],
             rating: num(d.rating), reviewCount: num(d.review_count), soldCount: num(d.sold_count),
             isBestseller: !!d.is_bestseller,
-            hasCustomization: !!d.has_customization, customizationFields: d.customization_fields || [],
+            hasCustomization: !!d.has_customization, customizationMode: d.customization_mode || (d.has_customization ? "optional" : "off"),
+            customizationPrice: num(d.customization_price), customizationFields: d.customization_fields || [],
             customizationPlaceholder: d.customization_placeholder || "", gifts: d.gift_product || [], image: abs((d.images || [])[0]), fromApi: true,
+            theme: d.theme || null, campaignPricing: d.campaign_pricing || null, campaignNotice: d.campaign_notice || "", serverNow: d.server_now || "",
+            sku: d.sku || "", deliveryInfo: d.delivery_info || null, hasGift: !!d.has_gift, campaignSurface: d.campaign_surface || "",
             emoji: "", colors: ["#1b8f8a", "#00383b"]
         };
         const known = productById(product.id);
@@ -247,7 +266,7 @@ function apiCatalog() {
     }
 
     async function mergeGuestData() {
-        const cart = cartLines().map(l => ({ product_id: l.id, variant_id: l.vid || null, quantity: l.q, customization_note: l.cn || "" }));
+        const cart = cartLines().map(l => ({ product_id: l.id, variant_id: l.vid || null, quantity: l.q, customization_note: l.cn || "", is_customized: isCustomLine(l), ...(l.cmp ? { campaign: l.cmp } : {}) }));
         const wishlist = Object.values(Live.wish.rows()).map(r => ({ product_id: r.id, variant_id: r.vid || null }));
         if (cart.length || wishlist.length) {
             await http("/cart-wishlist/merge/", { method: "POST", body: { cart, wishlist } });
@@ -342,8 +361,16 @@ function apiCatalog() {
         }
     };
 
+    const OFFER_KEY = "bx-offer-picks";
+    const offerPicks = {
+        get() { try { return JSON.parse(localStorage.getItem(OFFER_KEY)) || {}; } catch (e) { return {}; } },
+        set(p) { try { localStorage.setItem(OFFER_KEY, JSON.stringify(p)); } catch (e) { } },
+        clear() { try { localStorage.removeItem(OFFER_KEY); } catch (e) { } }
+    };
+
     const itemsPayload = lines => lines.filter(l => !l.is_gift).map(l => ({
-        product_id: l.id, variant_id: l.vid || null, quantity: l.q, ...(l.cn ? { customization_note: l.cn } : {})
+        product_id: l.id, variant_id: l.vid || null, quantity: l.q, ...(isCustomLine(l) ? { is_customized: true, ...(l.cn ? { customization_note: l.cn } : {}) } : {}),
+        ...(l.cmp ? { campaign: l.cmp, ...(l.sf ? { surface: l.sf } : {}) } : {})
     }));
 
     const checkout = {
@@ -355,19 +382,39 @@ function apiCatalog() {
             if (loggedIn() && use.every(l => l.cid)) use.forEach(l => params.append("cart_ids", l.cid));
             else params.set("items", JSON.stringify(itemsPayload(use)));
 
+            params.set("variant_fields", "1");
+            const picks = offerPicks.get();
+            if (Object.keys(picks).length) params.set("offer_picks", JSON.stringify(picks));
+
             const r = await http("/api/checkout/summary/", { query: params.toString() });
             if (!r.ok || !r.data.status) return fail(errMsg(r.data, "Could not load your order summary"));
             const d = r.data.data || {};
             const items = (d.items || []).map(i => {
-                const src = use.find(l => l.id === i.product_id && (l.vid || null) === (i.variant_id || null)) || {};
+                const src = use.find(l => l.id === i.product_id && (l.vid || null) === (i.variant_id || null) && (!i.campaign || l.cmp === i.campaign)) ||
+                    use.find(l => l.id === i.product_id && (l.vid || null) === (i.variant_id || null)) || {};
                 const prod = productById(i.product_id) || {};
                 return {
                     product_id: i.product_id, variant_id: i.variant_id || null, product: i.product, variant: i.variant || {},
                     quantity: i.quantity, price: num(i.price), total: num(i.total), delivery_charge: num(i.delivery_charge),
-                    is_gift: !!i.is_gift, customization_note: i.customization_note || src.cn || "", image: src.im || prod.image || "", emoji: "", colors: ["#1b8f8a", "#00383b"], cart_id: i.cart_id || null
+                    is_gift: !!i.is_gift, customization_note: i.customization_note || src.cn || "", image: src.im || prod.image || abs(i.image), emoji: "", colors: ["#1b8f8a", "#00383b"], cart_id: i.cart_id || null,
+                    offer_id: i.offer_id || null, offer_name: i.offer_name || "", line_index: i.line_index,
+                    is_customized: !!i.is_customized, customization_mode: i.customization_mode || "", customization_price: num(i.customization_price),
+                    customization_fields: Array.isArray(i.customization_fields) ? i.customization_fields : [], customization_placeholder: i.customization_placeholder || "",
+                    campaign: i.campaign || null, campaign_title: i.campaign_title || "", campaign_valid: i.campaign_valid,
+                    campaign_reason: i.campaign_reason || "", campaign_message: i.campaign_message || "",
+                    campaign_stock_left: i.campaign_stock_left == null ? null : Number(i.campaign_stock_left),
+                    normal_unit_price: i.normal_unit_price == null ? null : num(i.normal_unit_price),
+                    badge_text: i.badge_text || "", strike_price: num(i.strike_price)
                 };
             });
-            return { status: true, data: { items, subtotal: num(d.subtotal), delivery_charge: num(d.delivery_charge), grand_total: num(d.grand_total) } };
+            return {
+                status: true,
+                data: {
+                    items, subtotal: num(d.subtotal), delivery_charge: num(d.delivery_charge), grand_total: num(d.grand_total),
+                    offers: Array.isArray(d.offers) ? d.offers : [], has_campaign: !!d.has_campaign,
+                    delivery_breakdown: d.delivery_breakdown || null, delivery_info: d.delivery_info || null
+                }
+            };
         },
 
         async coupon({ code, phone, lines }) {
@@ -381,7 +428,7 @@ function apiCatalog() {
             return http("/site/api/order-attempt/", { method: "POST", body: payload, auth: false }).catch(() => null);
         },
 
-        async place({ customer, lines, coupon, attribution, otp, note }) {
+        async place({ customer, lines, coupon, attribution, otp, note, customNotes }) {
             const use = (lines || []).filter(l => l && l.q > 0 && !l.gone);
             const body = {
                 name: customer.name, phone: customer.phone, address: customer.address, district: customer.district,
@@ -390,12 +437,19 @@ function apiCatalog() {
             };
             if (otp) body.otp_code = otp;
             if (note) body.note = note;
+            if (customNotes && Object.keys(customNotes).length) body.customization_notes = customNotes;
+            const picks = offerPicks.get();
+            if (Object.keys(picks).length) body.offer_picks = picks;
             if (loggedIn() && use.every(l => l.cid)) body.cart_ids = use.map(l => l.cid);
             else body.items = itemsPayload(use);
 
             const r = await http("/api/checkout/place-order/", { method: "POST", body });
             if (r.data && r.data.otp_required) return { status: false, otpRequired: true, message: r.data.message || "" };
+            if (r.data && r.data.code === "price_changed") {
+                return { status: false, priceChanged: true, message: r.data.message || "Some campaign prices have changed.", lines: Array.isArray(r.data.lines) ? r.data.lines : [] };
+            }
             if (!r.ok || !r.data.status) return fail(errMsg(r.data, "Could not place your order. Please try again."));
+            offerPicks.clear();
             if (loggedIn()) await Promise.all([syncCart(), syncWish()]);
             else if (!use.some(l => l.__buyNow)) {
                 const bought = new Set(use.map(lineKey));
@@ -450,7 +504,7 @@ function apiCatalog() {
         }
     };
 
-    Object.assign(Live, { normList, productDetail, auth, addresses, checkout, orders });
+    Object.assign(Live, { normList, productDetail, auth, addresses, checkout, orders, offerPicks });
 })();
 
 

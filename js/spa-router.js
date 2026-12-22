@@ -33,6 +33,17 @@
             return;
         }
 
+        // campaign.html?slug=xyz -> /campaign/xyz
+        if (pathname.endsWith('campaign.html') && !pathname.endsWith('/campaigns.html')) {
+            var cslug = new URLSearchParams(search).get('slug');
+            if (!IS_LOCAL && cslug) {
+                var cp = new URLSearchParams(search);
+                cp.delete('slug');
+                window.history.replaceState(null, '', '/campaign/' + encodeURIComponent(cslug) + (cp.toString() ? '?' + cp.toString() : '') + hash);
+            }
+            return;
+        }
+
         if (pathname.endsWith('/index.html')) {
             window.history.replaceState(null, '', '/' + search + hash);
             return;
@@ -55,6 +66,18 @@
                     parsed.searchParams.delete('slug');
                     var q = parsed.searchParams.toString() ? '?' + parsed.searchParams.toString() : '';
                     window.location.href = '/product/' + encodeURIComponent(slug) + q + parsed.hash;
+                    return;
+                }
+            } catch (e) {  }
+        }
+        if (/(^|\/)campaign\.html\?/.test(url) && !IS_LOCAL) {
+            try {
+                var cparsed = new URL(url, window.location.origin);
+                var cs = cparsed.searchParams.get('slug');
+                if (cs) {
+                    cparsed.searchParams.delete('slug');
+                    var cq = cparsed.searchParams.toString() ? '?' + cparsed.searchParams.toString() : '';
+                    window.location.href = '/campaign/' + encodeURIComponent(cs) + cq + cparsed.hash;
                     return;
                 }
             } catch (e) {  }

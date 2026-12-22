@@ -95,6 +95,11 @@ function logEventToBackend(eventName, payload) {
     } catch (e) {  }
 }
 
+// campaign lines carry { campaign: "<slug>", campaign_price } ; normal lines are sent exactly as before
+function _campaignFields(p) {
+    return (p && p.campaign) ? { campaign: p.campaign, campaign_price: Number(p.campaign_price != null ? p.campaign_price : p.price) } : {};
+}
+
 function GAViewItemEvent(product) {
     if (!product) return;
     dataLayer.push({
@@ -102,12 +107,14 @@ function GAViewItemEvent(product) {
         ecommerce: {
             currency: "BDT",
             value: Number(product.discount_price),
+            ..._campaignFields(product),
             items: [
                 {
                     item_id: String(product.id),
                     item_name: product.name,
                     price: Number(product.discount_price),
-                    quantity: 1
+                    quantity: 1,
+                    ..._campaignFields(product)
                 }
             ]
         }
@@ -123,7 +130,7 @@ function GAViewItemEvent(product) {
         });
     }
 
-    logEventToBackend('view_item', { product_id: product.id, value: product.discount_price });
+    logEventToBackend('view_item', { product_id: product.id, value: product.discount_price, ..._campaignFields(product) });
 }
 
 function GAAddToCartEvent(product) {
@@ -133,12 +140,14 @@ function GAAddToCartEvent(product) {
         ecommerce: {
             currency: "BDT",
             value: Number(product.discount_price),
+            ..._campaignFields(product),
             items: [
                 {
                     item_id: String(product.id),
                     item_name: product.name,
                     price: Number(product.discount_price),
-                    quantity: 1
+                    quantity: 1,
+                    ..._campaignFields(product)
                 }
             ]
         }
@@ -154,7 +163,7 @@ function GAAddToCartEvent(product) {
         });
     }
 
-    logEventToBackend('add_to_cart', { product_id: product.id, value: product.discount_price });
+    logEventToBackend('add_to_cart', { product_id: product.id, value: product.discount_price, ..._campaignFields(product) });
 }
 
 function GAInitiateCheckoutEvent(products, total) {
@@ -168,7 +177,8 @@ function GAInitiateCheckoutEvent(products, total) {
                 item_id: String(product.id),
                 item_name: product.name,
                 price: Number(product.price),
-                quantity: Number(product.quantity)
+                quantity: Number(product.quantity),
+                ..._campaignFields(product)
             }))
         }
     });
@@ -219,7 +229,8 @@ function GAInitiatePurchaseEvent(products, total, orderId, customer) {
                 item_id: String(product.id),
                 item_name: product.name,
                 price: Number(product.price),
-                quantity: Number(product.quantity)
+                quantity: Number(product.quantity),
+                ..._campaignFields(product)
             }))
         },
         user_data: userData,

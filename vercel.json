@@ -5,6 +5,10 @@
     {
       "source": "/product/:slug",
       "destination": "/product-details.html?slug=:slug"
+    },
+    {
+      "source": "/campaign/:slug",
+      "destination": "/campaign.html?slug=:slug"
     }
   ],
   "redirects": [

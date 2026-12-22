@@ -1,4 +1,4 @@
-const HOME_STATE = { catalog: [], cat: "all", sort: "popularity", page: 1, perPage: 8 };
+const HOME_STATE = { catalog: [], cat: "all", sort: "popularity", page: 1, perPage: 12 };
 let SECTION_FLAGS = {};
 const sectionOn = key => SECTION_FLAGS[key] !== false;
 
@@ -9,7 +9,27 @@ const DEFAULT_WHY = [
     { icon: "🤝", title: "Real support", description: "Call or email us. A person answers." }
 ];
 
-let slideIndex = 0, slideTimer = null;
+let slideIndex = 0, slideTimer = null, HERO_BASE = [];
+
+/* campaigns with "show in slider" ON: a slide with a countdown that leaves by itself when the campaign ends */
+async function campaignSlides() {
+    try {
+        if (!window.BXCampaign) return [];
+        const list = await BXCampaign.getList(true);
+        return list
+            .filter(c => c.show_in_slider && (c.status !== "live" || Date.parse(c.end_at) > BXCampaign.now()))
+            .map(c => ({
+                is_campaign: true, slug: c.slug, status: c.status, start_at: c.start_at, end_at: c.end_at,
+                title: c.hero_title || c.title, image: c.banner_desktop || c.thumbnail || c.banner_mobile,
+                url: BXCampaign.campaignUrl(c.slug), button_name: c.hero_button_text || "Shop now", price: null
+            }));
+    } catch (e) { return []; }
+}
+
+async function paintHero() {
+    renderHero((await campaignSlides()).concat(HERO_BASE.filter(s => !s.is_campaign)));
+    if (window.BXCampaign) BXCampaign.tick();
+}
 
 function renderHero(slides) {
     const slider = $("#heroSlider"), fallback = $("#heroFallback");
@@ -20,8 +40,11 @@ function renderHero(slides) {
     slider.hidden = false;
     slider.innerHTML = slides.map((s, i) => {
         const img = resolveAssetUrl(s.image);
+        const live = s.status === "live";
+        const count = s.is_campaign && window.BXCampaign
+            ? `<span class="slide-count" ${BXCampaign.countAttrs(live ? s.end_at : s.start_at, live ? "full-end" : "full-start", live ? "end" : "start", s.slug)}></span>` : "";
         return `<div class="slide${i === 0 ? " active" : ""}"><div class="slide-text"><h2>${esc(s.title)}</h2>` +
-            (s.price ? `<p>${fmt(s.price)}</p>` : "") +
+            (s.price ? `<p>${fmt(s.price)}</p>` : "") + count +
             `<a class="cta" href="${esc(safeHref(s.url))}">${esc(s.button_name || "Shop now")}</a></div>` +
             `<div class="slide-img">${img ? `<img src="${esc(img)}" alt="${esc(s.title)}">` : ""}</div></div>`;
     }).join("") +
@@ -235,7 +258,8 @@ async function renderHome() {
     SECTION_FLAGS = (content && content.sections) || {};
     HOME_STATE.catalog = catalog;
 
-    renderHero(slides);
+    HERO_BASE = slides;
+    await paintHero();
     renderFeatured(catalog);
     renderFilterSection(tree);
     $("#socialProofSection").hidden = !sectionOn("social_proof_banner");
@@ -253,6 +277,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     $("#filterCategory").addEventListener("change", e => { HOME_STATE.cat = e.target.value; HOME_STATE.page = 1; renderHomeGrid(); });
     $("#sortBy").addEventListener("change", e => { HOME_STATE.sort = e.target.value; HOME_STATE.page = 1; renderHomeGrid(); });
+});
+
+document.addEventListener("bxcampaign:expired", e => {
+    if (e.detail.el && e.detail.el.closest && e.detail.el.closest("#heroSlider")) setTimeout(paintHero, 1500);
 });
 
 document.addEventListener("click", e => {
@@ -277,5 +305,3 @@ document.addEventListener("click", e => {
         return;
     }
 });
-
-

@@ -35,6 +35,12 @@ async function initComponents() {
         loadComponent("float-wa-container", "components/float-wa.html"),
         loadComponent("float-cart-container", "components/float-cart.html")    ]);
 
+    if (!window.BXPopup && !document.querySelector('script[src*="popup.js"]')) {
+        const pop = document.createElement("script");
+        pop.src = "js/popup.js?v=1";
+        document.body.appendChild(pop);
+    }
+
     window.__componentsLoaded = true;
     document.dispatchEvent(new Event("components:loaded"));
 }

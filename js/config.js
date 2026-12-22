@@ -42,6 +42,51 @@ function safeHtml(html) {
     return doc.body.innerHTML;
 }
 
+const RICH_BASE_CSS = ":host{display:block;max-width:100%;overflow-wrap:anywhere;line-height:1.7;font-size:15px;color:inherit}" +
+    "*,*::before,*::after{box-sizing:border-box}img,video,canvas,svg,iframe{max-width:100%}img:not([height]),video{height:auto}" +
+    "table{max-width:100%;display:block;overflow-x:auto}a{color:var(--a)}p{margin:0 0 12px}ul,ol{padding-left:22px;margin:0 0 12px}";
+const RICH_IFRAME_HOSTS = /^https:\/\/(www\.)?(youtube\.com|youtube-nocookie\.com|player\.vimeo\.com|facebook\.com\/plugins)\//i;
+
+function cleanRichHtml(html) {
+    const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
+    doc.querySelectorAll("script,object,embed,link,meta,base,form,input,textarea,select,template,math,foreignObject").forEach(n => n.remove());
+    doc.querySelectorAll("iframe").forEach(f => {
+        if (!RICH_IFRAME_HOSTS.test(f.getAttribute("src") || "")) return f.remove();
+        f.setAttribute("loading", "lazy");
+        f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-presentation allow-popups");
+    });
+    const absCss = css => String(css).replace(/@import[^;]*;?/gi, "").replace(/expression\s*\(|javascript:|behavior\s*:/gi, "")
+        .replace(/url\(\s*(['"]?)(\/(?!\/)[^'")\s]*)/gi, (m, q, path) => `url(${q}${Live.abs(path)}`);
+    doc.querySelectorAll("style").forEach(s => { s.textContent = absCss(s.textContent); });
+    doc.body.querySelectorAll("*").forEach(el => {
+        [...el.attributes].forEach(a => {
+            const name = a.name.toLowerCase(), val = a.value.trim();
+            if (name.startsWith("on") || name === "srcdoc" || name === "formaction") return el.removeAttribute(a.name);
+            if ((name === "href" || name === "src" || name === "xlink:href") && /^(javascript|vbscript|data):/i.test(val) && !(name === "src" && /^data:image\//i.test(val))) return el.removeAttribute(a.name);
+            if (name === "style") el.setAttribute("style", absCss(val));
+        });
+        if (el.tagName === "IMG") {
+            const src = el.getAttribute("src") || "";
+            if (src.startsWith("/") && !src.startsWith("//")) el.setAttribute("src", Live.abs(src));
+            el.setAttribute("loading", "lazy");
+        }
+        if (el.tagName === "A") { el.setAttribute("rel", "noopener noreferrer"); if (/^https?:/i.test(el.getAttribute("href") || "")) el.setAttribute("target", "_blank"); }
+    });
+    return [...doc.head.querySelectorAll("style")].map(s => s.outerHTML).join("") + doc.body.innerHTML;
+}
+
+document.addEventListener("error", e => {
+    const im = e.target;
+    if (!im || im.tagName !== "IMG" || !im.closest(".img, .big-zoom, .th, .t")) return;
+    im.replaceWith(document.createTextNode(im.closest(".th") ? "" : "🛍"));
+}, true);
+
+function setRichDescription(host, html) {
+    if (!host) return;
+    const root = host.shadowRoot || host.attachShadow({ mode: "open" });
+    root.innerHTML = `<style>${RICH_BASE_CSS}</style>${cleanRichHtml(html)}`;
+}
+
 function linkify(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const nodes = [];
@@ -139,8 +184,38 @@ function cartLineView(x) {
     };
 }
 
+function ensureCampaignCss() {
+    if (document.querySelector('link[href*="campaign.css"]')) return;
+    const l = document.createElement("link");
+    l.rel = "stylesheet"; l.href = "css/campaign.css?v=1";
+    document.head.appendChild(l);
+}
+
+/* small campaign tag (+ warning) under a cart / drawer / checkout line.
+   line = cart line {cmp, ct, cb, cv, cr, cm, crem, nu, p} */
+function campaignLineTag(line) {
+    if (!line || !line.cmp) return "";
+    ensureCampaignCss();
+    const title = line.ct || String(line.cmp).split(/[-_]+/).filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+    let h = `<div class="cmp-line-tag"><span aria-hidden="true">🏷</span> ${esc(title)}${line.cb && line.cv !== false ? ` <b>${esc(line.cb)}</b>` : ""}</div>`;
+    const left = line.crem == null ? null : Number(line.crem);
+    if (line.cv === false) {
+        const np = line.nu ? ` (${fmt(line.nu)})` : "";
+        const r = String(line.cr || "").toLowerCase();
+        const msg = line.cm || (left > 0 ? `Only ${left} left at the campaign price.`
+            : /stock|exhaust|sold|limit|finish/.test(r) ? `Campaign stock finished. The regular price${np} applies.`
+            : `This campaign has ended. The regular price${np} applies.`);
+        h += `<div class="cmp-line-warn">${esc(msg)}</div>`;
+    } else if (left != null && left > 0 && left <= 10) {
+        h += `<div class="cmp-line-note">Only ${left} left at the campaign price</div>`;
+    }
+    return h;
+}
+
+function isCustomLine(l) { return !!(l && (l.cz || l.cn)); }
+
 function thumbInner(v) {
-    return v.image ? `<img src="${esc(v.image)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block">` : esc(v.emoji || "📦");
+    return v.image ? `<img src="${esc(v.image)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:contain;border-radius:inherit;display:block">` : esc(v.emoji || "📦");
 }
 
 function getCart() {
@@ -159,10 +234,16 @@ function saveCart(cart) {
 async function addToCart(id, qty = 1, variant = null) {
     const prod = Live.productById(id);
     if (!prod) { toast("Could not add this item"); return { status: false }; }
-    if (prod.hasVariants && !variant) { goTo(productUrl(prod)); return { status: false }; }
-    const r = await Live.cart.add(prod, variant && typeof variant === "object" ? variant : null, qty);
+    if (prod.hasVariants && !variant) {
+        try { sessionStorage.setItem("prompt_variant_on_load", "cart"); } catch (e) { }
+        goTo(productUrl(prod));
+        return { status: false };
+    }
+    // customization is required for this product: the details are typed on the product page
+    if (prod.customizationMode === "mandatory") { toast("Please add your customization details"); goTo(productUrl(prod)); return { status: false }; }
+    const r = await Live.cart.add(prod, variant && typeof variant === "object" ? variant : null, qty, "", prod.cmp || null);
     toast(r.status ? "Added to cart" : r.message);
-    if (r.status && typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(prod, variant, qty);
+    if (r.status && typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(prod, variant, qty, prod.cmp || null);
     return r;
 }
 
@@ -198,7 +279,8 @@ function updateWishCount() {
 }
 
 function gradStyle(p) {
-    return `background:linear-gradient(145deg,${p.colors[0]},${p.colors[1]})`;
+    const src = p && p.image ? String(p.image) : "";
+    return src ? `background:var(--glass);--src:url('${esc(src)}')` : "background:var(--glass)";
 }
 
 function toast(text) {
@@ -359,33 +441,75 @@ document.addEventListener("click", e => {
     const productById = id => PROD.get(Number(id)) || null;
     const productBySlug = slug => { for (const p of PROD.values()) if (p.slug === slug) return p; return null; };
 
-    const lineKey = l => `${l.id}:${l.vid || 0}:${l.cn || ""}`;
+    const lineKey = l => `${l.id}:${l.vid || 0}:${isCustomLine(l) ? 1 : 0}:${l.cmp || ""}`;
     const cartLines = () => { const c = readStore(STORE.cart, []); return Array.isArray(c) ? c.filter(l => l && l.id && l.q > 0) : []; };
     const guestCartLines = () => (loggedIn() ? [] : cartLines());
 
-    function makeLine(prod, variant, qty, note) {
-        return {
-            id: prod.id, vid: variant ? variant.id : null, q: qty, cn: note || "", v: variant ? variant.label : "", sl: prod.slug || "",
+    function makeLine(prod, variant, qty, custom, cmp) {
+        const note = typeof custom === "string" ? custom : "";
+        const cz = !!custom;
+        const ex = cz ? num(variant && variant.customizationPrice != null ? variant.customizationPrice : prod.customizationPrice) : 0;
+        const line = {
+            id: prod.id, vid: variant ? variant.id : null, q: qty, cn: note, cz, v: variant ? variant.label : "", sl: prod.slug || "",
             n: prod.name, im: (variant && variant.image) || prod.image || (prod.images && prod.images[0]) || "",
             p: variant ? variant.price : prod.price, op: variant ? variant.oldPrice : (prod.oldPrice || null),
             st: variant ? variant.stock : prod.stock
         };
+        if (ex > 0) { line.p += ex; if (line.op) line.op += ex; }
+        if (cmp && cmp.slug) {
+            // campaign line: remember the campaign and the price it was added at (the server re-checks it)
+            line.cmp = cmp.slug; line.ct = cmp.title || ""; line.sf = cmp.surface || "";
+            line.cb = cmp.badge || "";
+            if (num(cmp.price) > 0) { line.p = num(cmp.price) + ex; line.op = num(cmp.strike) > num(cmp.price) ? num(cmp.strike) + ex : null; }
+            if (typeof cmp.left === "number") line.crem = cmp.left;
+        }
+        return line;
+    }
+
+    /* the server's current campaign state of guest campaign lines */
+    function campaignLinesParam(lines) {
+        const seen = new Set(), out = [];
+        lines.forEach(l => {
+            if (!l.cmp) return;
+            const k = l.id + "|" + l.cmp;
+            if (seen.has(k)) return;
+            seen.add(k); out.push({ product_id: l.id, campaign: l.cmp });
+        });
+        return out.length ? JSON.stringify(out) : "";
     }
 
     async function enrich(lines) {
         const ids = [...new Set(lines.map(l => l.id))];
         if (!ids.length) return lines;
-        const r = await http("/cart/guest-refresh/", { auth: false, query: { ids: ids.join(",") } });
+        const query = { ids: ids.join(",") };
+        const cl = campaignLinesParam(lines);
+        if (cl) query.campaign_lines = cl;
+        const r = await http("/cart/guest-refresh/", { auth: false, query });
         if (!r.ok || !r.data.status) return lines;
         const byId = new Map((r.data.data || []).map(p => [p.id, p]));
+        const cmpState = Array.isArray(r.data.campaign_lines) ? r.data.campaign_lines : [];
         return lines.map(l => {
             const p = byId.get(l.id);
             if (!p) return { ...l, gone: true };
             const src = l.vid ? (p.variants || []).find(v => v.id === l.vid) : p;
             if (!src) return { ...l, gone: true };
             const price = num(src.discount_price) || num(src.price);
-            const out = { ...l, p: price, op: num(src.discount_price) && num(src.price) > price ? num(src.price) : null, st: num(src.stock), gone: false };
+            const ex = isCustomLine(l) ? num(src.customization_price != null ? src.customization_price : p.customization_price) : 0;
+            const out = { ...l, p: price + ex, op: num(src.discount_price) && num(src.price) > price ? num(src.price) + ex : null, st: num(src.stock), gone: false };
             if (!out.im && p.image) out.im = abs(p.image);
+            if (l.cmp) {
+                const c = cmpState.find(x => Number(x.product_id) === l.id && x.campaign === l.cmp);
+                if (c) {
+                    out.cv = !!c.valid; out.cr = c.reason || ""; out.crem = c.remaining == null ? null : Number(c.remaining);
+                    const pr = c.campaign_pricing || {};
+                    const pv = (l.vid && Array.isArray(pr.variants) && pr.variants.find(v => Number(v.variant_id) === Number(l.vid))) || pr;
+                    if (c.valid && num(pv.campaign_price) > 0) {
+                        out.p = num(pv.campaign_price) + ex;
+                        out.op = num(pv.strike_price) > num(pv.campaign_price) ? num(pv.strike_price) + ex : null;
+                        out.cb = pv.badge_text || out.cb || "";
+                    }
+                }
+            }
             if (out.st > 0 && out.q > out.st) out.q = out.st;
             return out;
         });
@@ -403,10 +527,19 @@ document.addEventListener("click", e => {
             if (r.ok && r.data.status) {
                 const lines = (r.data.data || []).map(i => {
                     const total = num(i.total), q = Math.max(1, num(i.quantity));
-                    return {
+                    const line = {
                         id: i.product_id, vid: i.variant_id || null, q, v: variantLabel(i.variant), n: i.product,
-                        im: abs(i.image), p: q ? total / q : num(i.price), op: null, cid: i.id, cn: i.customization_note || ""
+                        im: abs(i.image), p: q ? total / q : num(i.price), op: null, cid: i.id, cn: i.customization_note || "", cz: !!i.is_customized
                     };
+                    if (i.campaign) {
+                        line.cmp = i.campaign; line.ct = i.campaign_title || ""; line.cv = i.campaign_valid !== false;
+                        line.cr = i.campaign_reason || ""; line.cm = i.campaign_message || "";
+                        line.crem = i.campaign_stock_left == null ? null : Number(i.campaign_stock_left);
+                        line.cb = i.campaign_valid === false ? "" : (i.badge_text || "");
+                        line.nu = num(i.normal_unit_price);
+                        if (i.campaign_valid !== false && num(i.strike_price) > line.p) line.op = num(i.strike_price);
+                    }
+                    return line;
                 });
                 saveCart(await fillSlugs(await enrich(lines)));
             }
@@ -422,7 +555,7 @@ document.addEventListener("click", e => {
         key: lineKey,
         line: makeLine,
 
-        async add(prod, variant, qty = 1, note = "") {
+        async add(prod, variant, qty = 1, custom = false, cmp = null) {
             qty = Math.max(1, Math.floor(num(qty)) || 1);
             const stock = variant ? variant.stock : prod.stock;
             if (prod.hasVariants && !variant) return fail("Please choose an option first");
@@ -430,18 +563,23 @@ document.addEventListener("click", e => {
 
             if (loggedIn()) {
                 const body = { product_id: prod.id, variant_id: variant ? variant.id : null, quantity: qty };
-                if (note) body.customization_note = note;
+                if (custom) {
+                    body.is_customized = true;
+                    if (typeof custom === "string" && custom) body.customization_note = custom;
+                }
+                if (cmp && cmp.slug) { body.campaign = cmp.slug; if (cmp.surface) body.surface = cmp.surface; }
                 const r = await http("/cart/add/", { method: "POST", body });
                 if (!r.ok || !r.data.status) return fail(errMsg(r.data, "Could not add this to your cart"));
                 await syncCart();
                 return { status: true };
             }
             const lines = cartLines();
-            const next = makeLine(prod, variant, qty, note);
+            const next = makeLine(prod, variant, qty, custom, cmp);
             const hit = lines.find(l => lineKey(l) === lineKey(next));
             if (hit) {
                 hit.q = typeof stock === "number" && stock > 0 ? Math.min(hit.q + qty, stock) : hit.q + qty;
                 hit.p = next.p; hit.op = next.op;
+                if (next.cmp && typeof next.crem === "number" && next.crem > 0) hit.q = Math.min(hit.q, next.crem);
             } else {
                 if (typeof stock === "number" && stock > 0) next.q = Math.min(next.q, stock);
                 lines.push(next);
@@ -475,6 +613,33 @@ document.addEventListener("click", e => {
                 const r = await http(`/cart/remove/${line.cid}/`, { method: "DELETE" });
                 if (!r.ok || r.data.status === false) { await syncCart(); return fail(errMsg(r.data, "Could not remove this item")); }
             }
+            return { status: true };
+        },
+
+        /* turn a campaign line into a normal line (campaign ended / ran out / price changed) */
+        async dropCampaign(pid, vid, slug) {
+            pid = Number(pid); vid = vid ? Number(vid) : null;
+            const lines = cartLines();
+            const line = lines.find(l => l.id === pid && (l.vid || null) === vid && l.cmp === slug);
+            if (!line) return { status: true };
+            if (loggedIn() && line.cid) {
+                await http(`/cart/remove/${line.cid}/`, { method: "DELETE" });
+                const body = { product_id: pid, variant_id: vid, quantity: line.q };
+                if (isCustomLine(line)) {
+                    body.is_customized = true;
+                    if (line.cn) body.customization_note = line.cn;
+                }
+                const r = await http("/cart/add/", { method: "POST", body });
+                await syncCart();
+                return r.ok && r.data.status ? { status: true } : fail(errMsg(r.data, "Could not update your cart"));
+            }
+            const reg = { ...line };
+            ["cmp", "ct", "sf", "cb", "cv", "cr", "cm", "crem", "nu"].forEach(k => delete reg[k]);
+            const rest = lines.filter(l => l !== line);
+            const twin = rest.find(l => lineKey(l) === lineKey(reg));
+            if (twin) twin.q = Math.min(99, twin.q + line.q); else rest.push(reg);
+            saveCart(rest);
+            await syncCart();
             return { status: true };
         },
 
@@ -585,5 +750,3 @@ document.addEventListener("click", e => {
         else if (cartLines().length) syncCart();
     });
 })();
-
-

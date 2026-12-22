@@ -13,9 +13,9 @@ function renderCartDrawer() {
 
     body.innerHTML = cart.map((x, i) => {
         const v = cartLineView(x);
-        const custom = x.cn ? `<small class="line-note">✏️ ${esc(x.cn)}</small>` : "";
+        const custom = isCustomLine(x) ? `<small class="line-note">✏️ ${x.cn ? esc(x.cn) : "Customized"}</small>` : "";
         return `<div class="dl"><label class="sel"><input type="checkbox" data-ds="${i}"${isSelected(x) ? " checked" : ""}${v.gone ? " disabled" : ""} aria-label="Select ${esc(v.name)}"></label><a class="t" href="${esc(v.href)}" style="${gradStyle(v)}">${thumbInner(v)}</a>` +
-            `<div class="i"><b>${esc(v.name)}</b><span>${fmt(v.price)}${v.variant ? " · " + esc(v.variant) : ""}</span>${custom}` +
+            `<div class="i"><b>${esc(v.name)}</b><span>${fmt(v.price)}${v.variant ? " · " + esc(v.variant) : ""}</span>${campaignLineTag(x)}${custom}` +
             `</div>` +
             `<div class="dr"><button type="button" class="rm-ico" data-dr="${i}" aria-label="Remove ${esc(v.name)}" title="Remove"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button>` +
             `<div class="qty g"><button type="button" data-dm="${i}" aria-label="Decrease">−</button><span>${x.q}</span><button type="button" data-dp="${i}" aria-label="Increase">+</button></div></div></div>`;

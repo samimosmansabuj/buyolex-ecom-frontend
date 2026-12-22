@@ -7,7 +7,7 @@ function productFaqs(p) {
 }
 
 function specsTable(p) {
-    const rows = Object.entries(p.specs || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+    const rows = productFeatures(p).map(f => `<tr><td>${esc(f.title || "")}</td><td>${esc(f.description || "")}</td></tr>`).join("");
     return rows ? `<table class="spec-tbl"><tbody>${rows}</tbody></table>` : "";
 }
 
@@ -26,12 +26,28 @@ function reviewsHtml(p) {
 
     if (!list.length) return head + (count ? "" : `<div class="rv-empty">No reviews yet. Be the first to review after your order.</div>`);
 
-    return head + list.map(r =>
-        `<div class="rv-item"><div class="rv-top"><b>${esc(r.name || "Customer")}</b>` +
+    const RV_FIRST = 3, RV_STEP = 10;
+    const row = (r, i) =>
+        `<div class="rv-item"${i >= RV_FIRST ? " hidden data-rv-more" : ""}><div class="rv-top"><b>${esc(r.name || "Customer")}</b>` +
         (r.verified ? `<span class="rv-ok">✔ Verified purchase</span>` : "") +
         (r.date ? `<span class="mute small">${esc(r.date)}</span>` : "") + `</div>` +
-        `<div class="stars">${starsText(r.rating)}</div><p class="mute">${esc(r.comment || "")}</p></div>`).join("");
+        `<div class="stars">${starsText(r.rating)}</div><p class="mute">${esc(r.comment || "")}</p></div>`;
+    // first 3 reviews, then "show more" reveals 10 at a time
+    return head + `<div id="rvList">${list.map(row).join("")}</div>` +
+        (list.length > RV_FIRST ? `<div class="rv-toggle-wrap"><button type="button" class="ghost g" id="rvMore">Show more reviews (${list.length - RV_FIRST})</button> <button type="button" class="ghost g" id="rvLess" hidden>Show less</button></div>` : "");
 }
+
+document.addEventListener("click", e => {
+    const more = e.target.closest("#rvMore"), less = e.target.closest("#rvLess");
+    if (!more && !less) return;
+    const hiddenRows = [...document.querySelectorAll("#rvList [data-rv-more][hidden]")];
+    if (more) hiddenRows.slice(0, 10).forEach(r => { r.hidden = false; });
+    if (less) document.querySelectorAll("#rvList [data-rv-more]").forEach(r => { r.hidden = true; });
+    const left = document.querySelectorAll("#rvList [data-rv-more][hidden]").length;
+    const mb = document.getElementById("rvMore"), lb = document.getElementById("rvLess");
+    if (mb) { mb.hidden = left === 0; mb.textContent = `Show more reviews (${left})`; }
+    if (lb) lb.hidden = left === document.querySelectorAll("#rvList [data-rv-more]").length;
+});
 
 function faqsHtml(p) {
     return productFaqs(p).map((f, i) =>
@@ -103,12 +119,37 @@ async function renderProduct() {
     const slug = typeof getProductSlug === "function" ? getProductSlug() : new URLSearchParams(location.search).get("slug");
     root.innerHTML = `<div class="done" style="padding:80px 0"><p class="mute">Loading…</p></div>`;
 
-    const [d, catalog] = await Promise.all([slug ? Live.productDetail(slug) : null, apiCatalog().catch(() => [])]);
+    const campaignParam = (new URLSearchParams(location.search).get("campaign") || "").trim();
+    const [d, catalog] = await Promise.all([slug ? Live.productDetail(slug, campaignParam) : null, apiCatalog().catch(() => [])]);
     if (!d) {
         document.title = "Product not found — Buyolex";
         root.innerHTML = `<div class="done"><h1>Product not found</h1><p class="mute" style="margin:12px 0 24px">That product moved or never existed.</p><a class="cta" href="all_product.html">Back to shop</a></div>`;
         return;
     }
+
+    /* campaign context: only a valid campaign_pricing from the API switches the page into campaign mode */
+    const CTX = d.campaignPricing || null;
+    const CMP_NOTICE = !CTX ? d.campaignNotice : "";
+    if (d.serverNow && window.BXCampaign) BXCampaign.setServerNow(d.serverNow);
+    let CMP_META = null;
+    if (CTX && window.BXCampaign) {
+        try { CMP_META = (await BXCampaign.getList()).find(c => c.slug === CTX.campaign_slug) || null; } catch (e) { CMP_META = null; }
+    }
+    const cmpFor = v => {
+        if (!CTX) return null;
+        const row = (v && Array.isArray(CTX.variants) && CTX.variants.find(x => Number(x.variant_id) === Number(v.id))) || CTX;
+        return { ...row, stock_limit: CTX.stock_limit, stock_left: CTX.stock_left, campaign_slug: CTX.campaign_slug, gifts_included: CTX.gifts_included, offers_included: CTX.offers_included };
+    };
+    const cmpOpts = v => {
+        const cp = cmpFor(v);
+        if (!cp || !(Number(cp.campaign_price) > 0)) return null;
+        return {
+            slug: cp.campaign_slug, title: (CMP_META && CMP_META.title) || (window.BXCampaign ? BXCampaign.pretty(cp.campaign_slug) : cp.campaign_slug),
+            surface: campaignParam ? "campaign_page" : (d.campaignSurface || "ecom"), price: Number(cp.campaign_price),
+            strike: Number(cp.strike_price || 0), badge: cp.badge_text || "", left: cp.stock_left == null ? undefined : Number(cp.stock_left)
+        };
+    };
+    if (CTX || CMP_NOTICE) ensureCampaignCss();
 
     const listed = Live.productById(d.id) || {};
     const defaults = liveDefaults();
@@ -125,24 +166,26 @@ async function renderProduct() {
 
     const groups = optionGroups(p.variants);
     const S = { sel: {}, qty: 1, img: 0, custom: false };
-    const firstVariant = p.variants.find(v => v.id === p.defaultVariantId) || p.variants.find(v => v.stock > 0) || p.variants[0];
-    if (firstVariant) Object.assign(S.sel, firstVariant.attributes);
+    const defaultVariant = () => p.variants.find(v => v.id === p.defaultVariantId) || p.variants.find(v => v.stock > 0) || p.variants[0];
 
     const current = () => p.variants.find(v => groups.every(g => v.attributes[g.name] === S.sel[g.name])) || null;
     const stockOf = v => (p.hasVariants ? (v ? v.stock : p.variants.reduce((s, x) => s + x.stock, 0)) : p.stock);
+    const ownImages = v => (v ? (v.images.length ? v.images : (v.image ? [v.image] : [])) : []);
     const images = () => {
-        const v = current();
-        if (v && v.images.length) return v.images;
-        if (v && v.image) return [v.image];
-        return p.images.slice();
+        const seen = new Set(), out = [];
+        [...p.images, ...ownImages(current())].forEach(u => { if (u && !seen.has(u)) { seen.add(u); out.push(u); } });
+        return out;
+    };
+    const jumpToVariantImage = () => {
+        const own = ownImages(current());
+        S.img = own.length ? Math.max(0, images().indexOf(own[0])) : 0;
     };
 
     const related = catalog.filter(x => x.id !== p.id && x.categoryId && x.categoryId === p.categoryId)
         .concat(catalog.filter(x => x.id !== p.id && !(x.categoryId && x.categoryId === p.categoryId))).slice(0, 4);
 
-    const descHtml = d.descriptionHtml ? safeHtml(d.descriptionHtml) : esc(d.shortDescription);
     const tabs = [
-        ["desc", "Description", `<div class="desc-body rich">${descHtml || "<p class='mute'>No description yet.</p>"}</div>`],
+        ["desc", "Description", `<div class="desc-body rich" id="descBody"></div>`],
         ["feat", "Features", featuresHtml(p)],
         ["rev", "Reviews", reviewsHtml(p)],
         ["faq", "FAQ", faqsHtml(p)]
@@ -151,16 +194,17 @@ async function renderProduct() {
     root.innerHTML =
         `<div class="pdp"><div class="gal"><div class="big g" id="big" style="${gradStyle(p)}"><div class="pdp-badges" id="pdpBadges"></div><button type="button" class="share-btn g" id="shareBtn" aria-label="Share this product">🔗</button><div class="big-zoom" id="bigZoom"></div><div class="zoom-hint" aria-hidden="true">+</div></div><div class="thumbs" id="thumbs"></div></div>` +
         `<div class="panel g"><div class="crumb"><a href="/">Home</a> / <a href="all_product.html${p.categoryId ? "?category=" + p.categoryId : ""}">${esc(p.category || "Shop")}</a></div>` +
-        `<h1 style="font-size:clamp(30px,4vw,44px)">${esc(p.name)}</h1>` +
+        `<h1 id="pdName" style="font-size:clamp(20px,2.4vw,24px);line-height:1.3">${esc(p.name)}</h1>` +
+        (p.sku ? `<div class="mute small" id="pdSku">SKU: ${esc(p.sku)}</div>` : "") +
         `<div class="stars">${starsText(p.rating)} <span class="mute">${p.rating ? p.rating.toFixed(1) : ""}${p.reviewCount ? ` (${p.reviewCount})` : ""}${p.soldCount ? ` · ${p.soldCount} sold` : ""}${p.isBestseller ? " · 🔥 Bestseller" : ""}</span></div>` +
-        (d.shortDescription ? `<p class="mute" style="line-height:1.55">${esc(d.shortDescription)}</p>` : "") +
-        `<div id="buyTop"></div><div id="customize"></div><div id="giftBox"></div><div id="buyBottom"></div></div></div>` +
+        `<p class="mute pd-highlights" id="pdHL" style="line-height:1.55;white-space:pre-line"${d.shortDescription ? "" : " hidden"}>${esc(d.shortDescription || "")}</p>` +
+        `<div id="buyTop"></div><div id="customize"></div><div id="giftBox"></div><div id="variantAlert" aria-live="assertive"></div><div id="buyBottom"></div><div id="productOfferWrap" hidden></div></div></div>` +
         `<section class="ptabs panel g" id="ptabs"><div class="ptab-nav" role="tablist">` +
         tabs.map((t, i) => `<button type="button" role="tab" id="tab-${t[0]}" aria-selected="${i === 0}" aria-controls="pane-${t[0]}" data-tab="${t[0]}" class="${i === 0 ? "on" : ""}">${t[1]}</button>`).join("") +
         `</div>` +
         tabs.map((t, i) => `<div class="pane${i === 0 ? " on" : ""}" role="tabpanel" id="pane-${t[0]}" aria-labelledby="tab-${t[0]}">${t[2]}</div>`).join("") +
         `</section>` +
-        (related.length ? `<h2>You may also like</h2><div class="grid" style="margin-bottom:40px">${related.map(x => productCard(x)).join("")}</div>` : "") +
+        (related.length ? `<h2 id="relatedTitle">You may also like</h2><div class="grid" id="relatedGrid" style="margin-bottom:40px">${related.map(x => productCard(x)).join("")}</div>` : "") +
         `<div class="sticky-buy g" id="stickyBuy" aria-hidden="true"><div class="sb-price"><b id="sbPrice"></b><s id="sbOld"></s></div>` +
         `<button type="button" class="ghost g" id="adS">+ Cart</button><button type="button" class="cta" id="buyNowS">Buy now</button></div>`;
 
@@ -168,8 +212,9 @@ async function renderProduct() {
         const list = images(), layer = $("#bigZoom");
         if (S.img >= list.length) S.img = 0;
         layer.innerHTML = list.length ? `<img src="${esc(list[S.img])}" alt="${esc(p.name)}">` : `<span>🛍</span>`;
+        $("#big").style.setProperty("--src", list.length ? `url('${list[S.img].replace(/'/g, "%27")}')` : "none");
         $("#thumbs").innerHTML = list.length > 1
-            ? list.map((src, i) => `<button type="button" class="th${i === S.img ? " on" : ""}" data-th="${i}" aria-label="Photo ${i + 1}"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join("") : "";
+            ? list.map((src, i) => `<button type="button" class="th${i === S.img ? " on" : ""}" data-th="${i}" aria-label="Photo ${i + 1}" style="--src:url('${esc(src)}')"><img src="${esc(src)}" alt="" loading="lazy"></button>`).join("") : "";
     }
 
     function optionAvailable(g, value) {
@@ -179,13 +224,37 @@ async function renderProduct() {
     }
 
     function paintBuy() {
-        const v = current(), stock = stockOf(v), maxQ = Math.max(1, Math.min(99, stock > 0 ? stock : 1));
+        const v = current();
+        paintVariantInfo();
+        let stock = stockOf(v), price = v ? v.price : p.price, old = v ? v.oldPrice : p.oldPrice;
+        const cp = cmpFor(v);
+        const extra = S.custom ? customExtra(v) : 0;
+        let campaignSoldOut = false, campaignLimited = false;
+        if (cp) {
+            const camp = Number(cp.campaign_price || 0), strike = Number(cp.strike_price || 0);
+            if (camp > 0) { price = camp; old = strike > camp ? strike : old; }
+            if (cp.stock_limit != null) {
+                const left = Math.max(0, Number(cp.stock_left != null ? cp.stock_left : cp.stock_limit));
+                if (left <= 0) { campaignSoldOut = true; stock = 0; }
+                else if (stock <= 0 || left <= stock) { stock = Math.min(stock || left, left); campaignLimited = true; }
+            }
+        }
+        if (extra > 0) { price += extra; if (old) old += extra; }
+        const customBtn = document.querySelector('#customize [data-mode="custom"]');
+        if (customBtn) customBtn.textContent = customExtra(v) > 0 ? `Customized (+${fmt(customExtra(v))})` : "Customized";
+        const maxQ = Math.max(1, Math.min(99, stock > 0 ? stock : 1));
         S.qty = Math.min(Math.max(1, S.qty), maxQ);
-        const price = v ? v.price : p.price, old = v ? v.oldPrice : p.oldPrice;
         const unpicked = p.hasVariants && !v;
         const note = unpicked ? `<span class="stock">Select an option</span>`
+            : campaignSoldOut ? `<span class="stock out">✕ Campaign stock finished</span> <a href="${esc("product-details.html?slug=" + encodeURIComponent(p.slug))}">Buy at the regular price →</a>`
             : stock <= 0 ? `<span class="stock out">✕ Out of stock</span>`
+            : campaignLimited ? `<span class="stock low">Only ${stock} left at the campaign price</span>`
             : stock <= 10 ? `<span class="stock low">Only ${stock} left</span>` : `<span class="stock ok">✓ In stock — ships within 24 hours</span>`;
+        const cmpBox = cp && Number(cp.campaign_price) > 0
+            ? `<div class="cmp-box-pdp g"><div class="cmp-box-row"><span>🏷 <b>${esc((CMP_META && CMP_META.title) || BXCampaign.pretty(cp.campaign_slug))}</b>${cp.badge_text ? ` <span class="cmp-chip cmp-chip-soon">${esc(cp.badge_text)}</span>` : ""}</span>` +
+              (CMP_META ? `<span class="cmp-row-count" ${BXCampaign.countAttrs(CMP_META.end_at, "full-end", "end", cp.campaign_slug)}></span>` : "") + `</div>` +
+              (old && old > price ? `<div class="cmp-box-row"><span class="cmp-save">You save ${fmt(old - price)}</span></div>` : "") + `</div>` : "";
+        const cmpNotice = CMP_NOTICE ? `<div class="cmp-notice">${CMP_NOTICE === "ended" ? "This campaign has ended. The regular price applies." : CMP_NOTICE === "not_started" ? "This campaign has not started yet. The regular price applies." : "This product is not part of that campaign. The regular price applies."}</div>` : "";
         const opts = groups.map(g =>
             `<div class="optgrp"><div class="lab">${esc(g.name)}: <b style="color:var(--ink)">${esc(S.sel[g.name] || "—")}</b></div><div class="opts">` +
             g.values.map(val => {
@@ -193,14 +262,15 @@ async function renderProduct() {
                 return `<button type="button" class="opt${a.inStock ? "" : " oos"}" data-g="${esc(g.name)}" data-v="${esc(val)}" aria-pressed="${S.sel[g.name] === val}"${a.exists ? "" : " disabled"}>${esc(val)}</button>`;
             }).join("") + `</div></div>`).join("");
 
-        $("#buyTop").innerHTML =
+        $("#buyTop").innerHTML = cmpNotice + cmpBox +
             `<div class="price">${fmt(price)}${old ? `<s>${fmt(old)}</s>` : ""}${old ? `<em class="off">-${Math.round((1 - price / old) * 100)}%</em>` : ""}</div>` + opts;
         $("#buyBottom").innerHTML =
             `<div class="buy"><div class="qty g"><button id="mn" aria-label="Decrease">−</button><span id="qn">${S.qty}</span><button id="pl" aria-label="Increase">+</button></div>` +
             `<button class="cta" id="ad"${stock <= 0 ? " disabled" : ""}>Add to cart</button>` +
             `<button class="ghost g" id="buyNow"${stock <= 0 ? " disabled" : ""}>Buy now</button>` +
             `<button class="heart2 g" id="wishBtn" aria-label="Save to wishlist">${Live.wish.has(p.id, v ? v.id : null) ? "♥" : "♡"}</button></div>` +
-            `<div class="perks">${note}<span>✓ Cash on delivery available</span></div>`;
+            `<div class="perks">${note}<span>✓ Cash on delivery available</span></div>` +
+            `<div class="perks"><span>🚚 Dhaka: 1-2 Days Delivery · Outside Dhaka: 2-4 Days</span></div>`;
 
         $("#pdpBadges").innerHTML = (p.isBestseller ? `<span class="bd bd-best">🔥 Bestseller</span>` : "") +
             (old && old > price ? `<span class="bd bd-off">${Math.round((1 - price / old) * 100)}% OFF</span>` : "");
@@ -211,57 +281,62 @@ async function renderProduct() {
 
     paintGallery();
     paintBuy();
+    /* extra charge for a customized item (the variant's own price wins over the product's) */
+    function customExtra(v) {
+        if (!p.hasCustomization) return 0;
+        return Number(v && v.customizationPrice != null ? v.customizationPrice : p.customizationPrice) || 0;
+    }
+
+
+    /* a variant can have its own name, highlights, description and customization fields */
+    var infoKey, themeSeeded;
+
+    function effectiveTheme(v) {
+        const vt = v && v.theme;
+        if (vt && vt.mode === "normal") return null;
+        if (vt && vt.mode === "custom") return vt;
+        return d.theme;
+    }
+    function paintVariantInfo() {
+        const v = current();
+        const name = (v && v.title) || p.name;
+        const hl = (v && v.shortDescription) || d.shortDescription || "";
+        const key = JSON.stringify([name, hl, v ? v.description : "", v ? v.id : 0]);
+        if (key !== infoKey) {
+            infoKey = key;
+            const h1 = $("#pdName"); if (h1) h1.textContent = name;
+            const hlEl = $("#pdHL"); if (hlEl) { hlEl.textContent = hl; hlEl.hidden = !hl; }
+            const html = v && v.description ? esc(v.description).replace(/\n/g, "<br>") : (d.descriptionHtml || `<div style="white-space:pre-line">${esc(d.shortDescription)}</div>`);
+            setRichDescription($("#descBody"), html || "<p style='color:var(--mute)'>No description yet.</p>");
+            if (window.BXTheme) {
+                if (themeSeeded) BXTheme.apply(effectiveTheme(v)); else { BXTheme.set(d.slug || slug, effectiveTheme(v)); themeSeeded = true; }
+            }
+            document.title = `${name} — Buyolex`;
+            const meta = document.querySelector('meta[name="description"]');
+            if (meta) meta.setAttribute("content", hl || name);
+        }
+    }
+
     function paintCustomize() {
         const box = $("#customize");
-        S.custom = false;
-        if (!p.hasCustomization) { box.hidden = true; return; }
-
-        const fields = p.customizationFields;
-        const form = fields.length
-            ? fields.map((f, i) => {
-                const ph = esc(f.placeholder || "");
-                const req = f.required ? ` <span class="cf-req">*</span>` : "";
-                const input = f.type === "textarea" ? `<textarea id="cf_${i}" maxlength="500" placeholder="${ph}"></textarea>`
-                    : f.type === "select" ? `<select id="cf_${i}"><option value="">Select...</option>${(f.options || []).map(o => `<option value="${esc(o)}">${esc(o)}</option>`).join("")}</select>`
-                    : f.type === "number" ? `<input type="number" id="cf_${i}" placeholder="${ph}">`
-                    : `<input type="text" id="cf_${i}" maxlength="200" placeholder="${ph}">`;
-                return `<label class="cf">${esc(f.label)}${req}${input}</label>`;
-            }).join("")
-            : `<label class="cf"><textarea id="cfNote" maxlength="1000" placeholder="${esc(p.customizationPlaceholder || "Write what you want customized...")}"></textarea></label>`;
-
+        const mode = p.customizationMode || (p.hasCustomization ? "optional" : "off");
+        S.custom = mode === "mandatory";
+        if (!p.hasCustomization || mode !== "optional") { box.hidden = true; box.innerHTML = ""; return; }
         box.hidden = false;
         box.innerHTML = `<div class="lab">Type</div><div class="seg" role="group" aria-label="Standard or customized">` +
             `<button type="button" class="opt" data-mode="standard" aria-pressed="true">Standard</button>` +
             `<button type="button" class="opt" data-mode="custom" aria-pressed="false">Customized</button></div>` +
-            `<div class="cf-box" id="cfBox" hidden>${form}</div>`;
+            `<div class="cf-hint" id="cfHint" hidden>You will write the customization details at checkout.</div>`;
     }
 
     function readCustom() {
-        if (!p.hasCustomization || !S.custom) return { ok: true, note: "" };
-        const fields = p.customizationFields;
-        const bad = (el, msg) => {
-            if (el) { el.classList.add("bad"); el.scrollIntoView({ behavior: "smooth", block: "center" }); el.focus(); }
-            toast(msg);
-            return { ok: false, note: "" };
-        };
-        if (!fields.length) {
-            const el = $("#cfNote"), note = el.value.trim();
-            return note ? { ok: true, note } : bad(el, "Please write what you want customized");
-        }
-        const lines = [];
-        for (let i = 0; i < fields.length; i++) {
-            const el = $("#cf_" + i), value = el.value.trim();
-            if (!value && fields[i].required) return bad(el, "Please fill: " + fields[i].label);
-            if (value) lines.push(`${fields[i].label}: ${value}`);
-        }
-        if (!lines.length) return bad($("#cf_0"), "Please fill in at least one customization field");
-        return { ok: true, note: lines.join("\n").slice(0, 1000) };
+        return { ok: true, custom: !!(p.hasCustomization && S.custom) };
     }
 
     function paintGifts() {
         const box = $("#giftBox");
         const gifts = (p.gifts || []).filter(g => g.gift_product);
-        if (!gifts.length) { box.hidden = true; return; }
+        if (!gifts.length || (CTX && CTX.gifts_included === false)) { box.hidden = true; return; }
         box.innerHTML = `<div class="lab">🎁 Comes with</div>` + gifts.map(g => {
             const tag = g.gift_type === "FREE" ? "FREE" : g.gift_type === "FLAT" ? `−৳${esc(g.value)} OFF` : g.gift_type === "DISCOUNT" ? `${esc(g.value)}% OFF` : "";
             const img = Live.abs(g.gift_product.image);
@@ -270,12 +345,32 @@ async function renderProduct() {
         }).join("");
     }
 
+    let alertTimer = null;
+    function clearVariantAlert() {
+        clearTimeout(alertTimer);
+        const box = $("#variantAlert");
+        if (box) box.innerHTML = "";
+    }
+
     function needOption() {
-        toast("Please select an option");
+        const dv = defaultVariant();
+        const missing = groups.filter(g => !S.sel[g.name]).map(g => g.name);
+        const label = dv ? Object.values(dv.attributes).join(" / ") : "";
+        $("#variantAlert").innerHTML = `<div class="pd-alert" role="alert"><span class="pd-alert-ic" aria-hidden="true">!</span>` +
+            `<div><b>Please choose ${esc(missing.length ? missing.join(" & ") : "an option")} first</b>` +
+            `<p>${label ? `We selected <b>${esc(label)}</b> for you. Check it and press the button again.` : "Select an option to continue."}</p></div></div>`;
+        if (dv) {
+            S.sel = { ...dv.attributes };
+            jumpToVariantImage();
+            if (typeof window.bxTrackVariantView === "function") window.bxTrackVariantView(p, current());
+            paintGallery(); paintBuy();
+        }
         $$(".optgrp").forEach(g => g.classList.add("glow"));
         setTimeout(() => $$(".optgrp").forEach(g => g.classList.remove("glow")), 2500);
         const first = $(".optgrp");
         if (first) first.scrollIntoView({ behavior: "smooth", block: "center" });
+        clearTimeout(alertTimer);
+        alertTimer = setTimeout(clearVariantAlert, 9000);
     }
 
     function watchSticky() {
@@ -288,15 +383,76 @@ async function renderProduct() {
         }).observe(anchor);
     }
 
+    async function paintOffers() {
+        const wrap = $("#productOfferWrap");
+        if (!wrap) return;
+        try {
+            ensureCampaignCss();
+            const q = CTX ? `?campaign=${encodeURIComponent(CTX.campaign_slug)}` : (campaignParam ? `?campaign=${encodeURIComponent(campaignParam)}` : "");
+            const r = await Live.http(`/api/offers/product/${p.id}/${q}`, { auth: false });
+            const data = (r.ok && r.data.data) || {};
+            const offersOff = !!(CTX && CTX.offers_included === false);
+            const offers = offersOff ? [] : (data.offers || []);
+            const combos = data.combos || [];
+            let html = "";
+            offers.forEach(o => {
+                const what = o.count_mode === "variant" ? "of the same variant " : (o.count_mode === "product" ? "of this product (any variant) " : "");
+                const chips = (o.tiers || []).map(t => o.mode === "choose"
+                    ? `<span class="po-chip">Buy ${Number(t.buy_qty)} ${what}get ${Number(t.free_qty)} free</span>`
+                    : `<span class="po-chip">Buy ${Number(t.buy_qty)} ${what}get a free gift</span>`).join("");
+                const gifts = (o.gifts || []).slice(0, 8).map(g => `<img src="${esc(Live.abs(g.image))}" title="${esc(g.name)}" alt="${esc(g.name)}" loading="lazy">`).join("");
+                const anyVariantGift = (o.gifts || []).some(g => g.variant_count > 0);
+                html += `<div class="po-card g"><div class="po-title">🎁 ${esc(o.name)}</div>` +
+                    (o.description ? `<div class="po-desc">${esc(o.description)}</div>` : "") +
+                    `<div class="po-chips">${chips}</div>${gifts ? `<div class="po-gifts">${gifts}</div>` : ""}` +
+                    `<div class="po-note">${o.mode === "choose" ? (anyVariantGift ? "You can choose the free item and its variant at checkout." : "You can choose the free item at checkout.") : "The free gift is added to your order automatically."}</div></div>`;
+            });
+            if (combos.length) {
+                html += `<div class="po-card g"><div class="po-title">💞 Goes well with</div><div class="po-combos">` +
+                    combos.map(c => `<a href="product-details.html?slug=${encodeURIComponent(c.slug)}" class="po-combo"><img src="${esc(Live.abs(c.image))}" alt="${esc(c.name)}" loading="lazy"><span>${esc(c.name)}</span></a>`).join("") + `</div></div>`;
+            }
+            wrap.innerHTML = html;
+            wrap.hidden = !html;
+        } catch (e) { wrap.hidden = true; }
+    }
+
+    /* related products from the server (same category / tags); the client-side guess above is the fallback */
+    (async function paintRelated() {
+        try {
+            const r = await Live.http(`/api/ecom/products/${encodeURIComponent(p.slug)}/related/?limit=6`, { auth: false });
+            const rows = r.ok && Array.isArray(r.data.data) ? r.data.data : [];
+            if (!rows.length) return;
+            const cards = rows.filter(x => x.id !== p.id).map(x => productCard(Live.normList(x))).join("");
+            if (!cards) return;
+            let grid = $("#relatedGrid");
+            if (!grid) {
+                const host = $("#relatedTitle") || null;
+                if (host) return;
+                const wrap = document.createElement("div");
+                wrap.innerHTML = `<h2 id="relatedTitle">You may also like</h2><div class="grid" id="relatedGrid" style="margin-bottom:40px"></div>`;
+                $("#productPage") ? $("#productPage").appendChild(wrap) : document.querySelector("main").appendChild(wrap);
+                grid = $("#relatedGrid");
+            }
+            grid.innerHTML = cards;
+        } catch (e) { }
+    })();
+
     paintCustomize();
+    paintBuy();
+    if (p.hasVariants && sessionStorage.getItem("prompt_variant_on_load")) {
+        sessionStorage.removeItem("prompt_variant_on_load");
+        setTimeout(needOption, 300);
+    }
     paintGifts();
+    paintOffers();
     watchSticky();
     initImageZoom();
-    if (typeof window.bxTrackViewItem === "function") window.bxTrackViewItem(p);
+    if (typeof window.bxTrackViewItem === "function") window.bxTrackViewItem(p, cmpOpts(current()));
 
     root.addEventListener("click", async e => {
         const opt = e.target.closest(".opt[data-g]");
         if (opt && !opt.disabled) {
+            clearVariantAlert();
             const g = opt.dataset.g, val = opt.dataset.v;
             if (S.sel[g] === val) {
                 delete S.sel[g];
@@ -309,7 +465,8 @@ async function renderProduct() {
                 const pick = p.variants.filter(v => v.attributes[g] === val).sort((a, b) => (b.stock > 0) - (a.stock > 0))[0];
                 if (pick) S.sel = { ...pick.attributes };
             }
-            S.img = 0;
+            jumpToVariantImage();
+            if (current() && typeof window.bxTrackVariantView === "function") window.bxTrackVariantView(p, current());
             paintGallery(); paintBuy();
             return;
         }
@@ -328,8 +485,8 @@ async function renderProduct() {
         if (mode) {
             S.custom = mode.dataset.mode === "custom";
             $$("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b === mode)));
-            $("#cfBox").hidden = !S.custom;
-            if (S.custom) { const f = $("#cfBox").querySelector("input,textarea,select"); if (f) f.focus(); }
+            $("#cfHint").hidden = !S.custom;
+            paintBuy();
             return;
         }
 
@@ -338,9 +495,9 @@ async function renderProduct() {
             if (p.hasVariants && !v) return needOption();
             const custom = readCustom();
             if (!custom.ok) return;
-            const r = await Live.cart.add(p, v, S.qty, custom.note);
+            const r = await Live.cart.add(p, v, S.qty, custom.custom, cmpOpts(v));
             toast(r.status ? "Added to cart" : r.message);
-            if (r.status && typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(p, v, S.qty);
+            if (r.status && typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(p, v, S.qty, cmpOpts(v));
             return;
         }
         if (e.target.closest("#buyNow,#buyNowS")) {
@@ -348,7 +505,7 @@ async function renderProduct() {
             if (p.hasVariants && !v) return needOption();
             const custom = readCustom();
             if (!custom.ok) return;
-            sessionStorage.setItem("bx-buy-now", JSON.stringify(Live.cart.line(p, v, S.qty, custom.note)));
+            sessionStorage.setItem("bx-buy-now", JSON.stringify(Live.cart.line(p, v, S.qty, custom.custom, cmpOpts(v))));
             return goTo("checkout.html?buy=1");
         }
         if (e.target.closest("#wishBtn")) {
@@ -360,7 +517,6 @@ async function renderProduct() {
         }
     });
 
-    root.addEventListener("input", e => { if (e.target.closest("#cfBox")) e.target.classList.remove("bad"); });
 
     $$(".ptab-nav button").forEach(b => b.addEventListener("click", () => {
         $$(".ptab-nav button").forEach(x => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", String(on)); });
