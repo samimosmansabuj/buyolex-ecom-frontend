@@ -121,6 +121,10 @@ async function renderProduct() {
 
     const campaignParam = (new URLSearchParams(location.search).get("campaign") || "").trim();
     const [d, catalog] = await Promise.all([slug ? Live.productDetail(slug, campaignParam) : null, apiCatalog().catch(() => [])]);
+
+    if (d) window.__TRACKING_PRODUCT_ID__ = d.id;
+    if (window.__runTracking) window.__runTracking();
+
     if (!d) {
         document.title = "Product not found — Buyolex";
         root.innerHTML = `<div class="done"><h1>Product not found</h1><p class="mute" style="margin:12px 0 24px">That product moved or never existed.</p><a class="cta" href="all_product.html">Back to shop</a></div>`;
@@ -447,7 +451,11 @@ async function renderProduct() {
     paintOffers();
     watchSticky();
     initImageZoom();
-    if (typeof window.bxTrackViewItem === "function") window.bxTrackViewItem(p, cmpOpts(current()));
+    // wait for the pixel to be ready, otherwise ViewContent is skipped
+    const viewCmp = cmpOpts(current());
+    Promise.resolve(window.__TRACKING_READY__).then(() => {
+        if (typeof window.bxTrackViewItem === "function") window.bxTrackViewItem(p, viewCmp);
+    });
 
     root.addEventListener("click", async e => {
         const opt = e.target.closest(".opt[data-g]");
@@ -545,5 +553,3 @@ function shareProduct(name) {
         el.remove();
     });
 }
-
-

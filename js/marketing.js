@@ -6,7 +6,8 @@ window.__TRACKING_READY__ = new Promise((resolve) => {
 
 async function initTracking() {    try {
         const qs = new URLSearchParams();
-        if (window.__CURRENT_PRODUCT_ID__) qs.set("product_id", window.__CURRENT_PRODUCT_ID__);
+        const productId = window.__TRACKING_PRODUCT_ID__ || window.__CURRENT_PRODUCT_ID__;
+        if (productId) qs.set("product_id", productId);
         if (window.__CURRENT_LANDING_CODE__) qs.set("landing_code", window.__CURRENT_LANDING_CODE__);
         const pid = qs.toString() ? `?${qs.toString()}` : "";
         const res = await fetch(`${window.API_BASE}/api/tracking-settings/${pid}`);
@@ -282,5 +283,3 @@ function GAInitiatePurchaseEvent(products, total, orderId, customer) {
         }
     });
 }
-
-
