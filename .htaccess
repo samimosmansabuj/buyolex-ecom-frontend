@@ -37,6 +37,10 @@ ErrorDocument 404 /404.html
     # Browser URL remains unchanged.
     # --------------------------------------------------------
 
+    RewriteRule ^wholesale/?$ /wholesale/all_product [R=302,L]
+    RewriteRule ^wholesale/(all_product|cart|checkout|wishlist)/?$ $1.html [L,QSA]
+    RewriteRule ^wholesale/product/([a-zA-Z0-9_-]+)/?$ product-details.html?slug=$1 [L,QSA]
+
     RewriteRule ^campaign/([a-zA-Z0-9_-]+)/?$ campaign.html [L,QSA]
 
 

@@ -45,12 +45,13 @@ async function wishRowToCart(key) {
     if (!row) return;
 
     const { prod, variant } = await rowCartTarget(row);
-    const r = await Live.cart.add(prod, variant, 1);
+    const quantity = BXChannel.defaultQty(prod);
+    const r = await Live.cart.add(prod, variant, quantity);
     if (!r.status) return toast(r.message || "Could not add this to your cart");
 
-    if (typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(prod, variant, 1);
+    if (typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(prod, variant, quantity);
     Live.wish.remove(key);
-    toast("Moved to cart");
+    toast(BXChannel.isWholesale ? "Moved to wholesale cart" : "Moved to cart");
 }
 
 document.addEventListener("click", e => {

@@ -58,6 +58,7 @@
 
     window.navigateTo = function (url) {
         if (!url) return;
+        if (window.BXChannel) url = BXChannel.url(url);
         if (url.indexOf('product-details.html') !== -1 && !IS_LOCAL) {
             try {
                 var parsed = new URL(url, window.location.origin);

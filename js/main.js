@@ -3,7 +3,7 @@ function isShopPage() {
 }
 
 function currentPath() {
-    return location.pathname.replace(/\.html$/, "").replace(/^\/+|\/+$/g, "");
+    return location.pathname.replace(/\.html$/, "").replace(/^\/+|\/+$/g, "").replace(/^wholesale\//, "");
 }
 
 function currentNavKey() {
