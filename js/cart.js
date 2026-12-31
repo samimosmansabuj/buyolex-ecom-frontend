@@ -18,12 +18,13 @@ function renderCart() {
     const lines = cart.map((x, i) => {
         const v = cartLineView(x);
         const note = v.gone ? `<br><span class="mute small" style="color:#ff8a8a">No longer available</span>`
-            : (v.stock > 0 && v.stock <= 5 ? `<br><span class="mute small">Only ${v.stock} left</span>` : "");
+            : (v.stock > 0 && v.stock <= 5 ? `<br><span class="mute small">Only ${v.stock} left</span>` : "") +
+            (x.note ? `<br><span class="bx-ws-note">${esc(x.note)}</span>` : "");
         const custom = isCustomLine(x) ? `<br><span class="line-note">✏️ ${x.cn ? esc(x.cn) : "Customized (details at checkout)"}</span>` : "";
         return `<div class="line"><label class="sel"><input type="checkbox" data-sel="${i}"${isSelected(x) ? " checked" : ""}${v.gone ? " disabled" : ""} aria-label="Select ${esc(v.name)}"></label>` +
             `<a class="t" href="${esc(v.href)}" style="${gradStyle(v)}">${thumbInner(v)}</a>` +
             `<div class="i"><b>${esc(v.name)}</b><span>${fmt(v.price)} each${v.variant ? " · " + esc(v.variant) : ""}</span>${campaignLineTag(x)}${custom}${note}<br><button class="rm" data-r="${i}">Remove</button></div>` +
-            `<div class="qty g"><button data-m="${i}" aria-label="Decrease">−</button><span>${x.q}</span><button data-p="${i}" aria-label="Increase">+</button></div>` +
+            `<div class="qty g"><button data-m="${i}" aria-label="Decrease">−</button>${BXChannel.lineQuantity(x)}<button data-p="${i}" aria-label="Increase">+</button></div>` +
             `<b style="min-width:70px;text-align:right">${fmt(v.price * x.q)}</b></div>`;
     }).join("");
 
@@ -44,7 +45,7 @@ document.addEventListener("click", e => {
     if (!x) return;
     const key = Live.lineKey(x);
     if (t.dataset.r !== undefined) Live.cart.remove(key);
-    else if (t.dataset.m !== undefined) { if (x.q > 1) Live.cart.setQty(key, x.q - 1); }
+    else if (t.dataset.m !== undefined) { if (x.q > (x.min || 1)) Live.cart.setQty(key, x.q - 1); }
     else if (x.st > 0 && x.q >= x.st) toast(`Only ${x.st} in stock`);
     else Live.cart.setQty(key, x.q + 1);
 });

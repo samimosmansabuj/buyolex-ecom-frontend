@@ -145,7 +145,7 @@ async function loadCheckoutSummary() {
         return `<div class="ck-line"><div class="t" style="${gradStyle(i)};overflow:hidden">${thumbInner(i)}</div>` +
             `<span>${esc(i.product)}${variant ? ` <small class="mute">(${esc(variant)})</small>` : ""}${i.customization_note ? `<small class="line-note">✏️ ${esc(i.customization_note)}</small>` : ""}${i.is_gift ? ` <small class="gift-tag">🎁 Free gift</small>` : ""} × ${i.quantity}${i.is_gift ? "" : campaignLineTag({ cmp: i.campaign, ct: i.campaign_title, cb: i.badge_text, cv: i.campaign_valid, cr: i.campaign_reason, cm: i.campaign_message, crem: i.campaign_stock_left, nu: i.normal_unit_price })}</span><b>${i.is_gift ? "FREE" : fmt(i.total)}</b></div>` +
             (i.is_customized && Number(i.customization_price) > 0 && Number(i.quantity) > 0 ? `<div class="ck-base">Base ${fmt(Math.round(i.total / i.quantity - i.customization_price))} + Customization ${fmt(i.customization_price)}</div>` : "") +
-            (i.is_gift ? "" : `<div class="ck-qty"><button type="button" class="ck-qty-btn" data-ck-qty="-1" data-key="${esc(qtyKey(i))}" ${Number(i.quantity) <= 1 ? "disabled" : ""} aria-label="Decrease quantity">−</button><span class="ck-qty-n">${i.quantity}</span><button type="button" class="ck-qty-btn" data-ck-qty="1" data-key="${esc(qtyKey(i))}" aria-label="Increase quantity">+</button></div>`) + ckCustomBlock(i);
+            (i.is_gift ? "" : `<div class="ck-qty"><button type="button" class="ck-qty-btn" data-ck-qty="-1" data-key="${esc(qtyKey(i))}" ${Number(i.quantity) <= 1 ? "disabled" : ""} aria-label="Decrease quantity">−</button>${BXChannel.isWholesale ? BXChannel.quantityInput(i.quantity, `data-ck-input="${esc(qtyKey(i))}"`) : `<span class="ck-qty-n">${i.quantity}</span>`}<button type="button" class="ck-qty-btn" data-ck-qty="1" data-key="${esc(qtyKey(i))}" aria-label="Increase quantity">+</button></div>`) + ckCustomBlock(i);
     }).join("");
 
     renderDeliveryChargeText();
@@ -479,6 +479,17 @@ document.addEventListener("click", async e => {
     b.disabled = true;
     const line = sourceLine(item.product_id, item.variant_id, item.is_customized ? 1 : 0, item.campaign || "");
     const r = await changeLine(line, "qty", q);
+    if (r && r.status === false) toast(r.message || "Could not update quantity");
+    loadCheckoutSummary();
+});
+
+document.addEventListener("change", async e => {
+    const input = e.target.closest("[data-ck-input]");
+    if (!input) return;
+    const item = checkoutSummary.items.find(i => !i.is_gift && qtyKey(i) === input.dataset.ckInput);
+    if (!item) return;
+    const line = sourceLine(item.product_id, item.variant_id, item.is_customized ? 1 : 0, item.campaign || "");
+    const r = await changeLine(line, "qty", Math.max(1, Math.floor(Number(input.value)) || 1));
     if (r && r.status === false) toast(r.message || "Could not update quantity");
     loadCheckoutSummary();
 });

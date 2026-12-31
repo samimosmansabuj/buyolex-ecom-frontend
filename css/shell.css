@@ -59,6 +59,16 @@ body{padding-bottom:calc(86px + env(safe-area-inset-bottom,0px))}
 .float-cart .float-cart-dot{position:absolute;top:-4px;right:-4px;min-width:22px;height:22px;padding:0 6px;border-radius:99px;display:grid;place-items:center;font-size:12px;font-style:normal;font-weight:700;background:var(--b);color:#2a1d05;border:2px solid var(--bg)}
 .float-wa{touch-action:none}
 @media (max-width:860px){.float-cart{bottom:calc(160px + env(safe-area-inset-bottom,0px));width:48px;height:48px}}
+@media (max-width:860px){body:has(.sticky-buy.show) .float-wa{bottom:calc(166px + env(safe-area-inset-bottom,0px))}body:has(.sticky-buy.show) .float-cart{bottom:calc(226px + env(safe-area-inset-bottom,0px))}}
+.bx-ws-hidden .bx-ws-link{display:none!important}
+.bx-wholesale .bx-ws-link{font-weight:700;text-decoration:underline}
+.bx-ws-bar{width:max-content;max-width:calc(100% - 24px);margin:10px auto 0;padding:6px 14px;border-radius:99px;border:1px solid var(--edge);background:var(--glass);font-size:13px;font-weight:600;text-align:center}
+.bx-ws-box{margin:10px 0;padding:12px 14px;border-radius:14px;font-size:14px;line-height:1.7}
+.bx-ws-box table{width:100%;border-collapse:collapse;margin-bottom:6px}
+.bx-ws-box td{padding:4px 0;border-bottom:1px solid var(--edge)}
+.bx-ws-unit{font-size:11px;opacity:.75;margin-left:3px}
+.bx-ws-qty{width:68px;padding:4px 2px;text-align:center;border:0;background:transparent;color:inherit;font:inherit}
+.bx-ws-note{color:#ff8a8a;font-size:12px}
 
 .topnav .ib,.topnav #cartBtn,.topnav .acct-pill,.topnav .logo{flex:none}
 .topnav .search{flex:1 1 120px;min-width:80px}

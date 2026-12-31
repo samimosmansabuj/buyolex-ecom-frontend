@@ -106,7 +106,7 @@ function linkify(root) {
 }
 
 function goTo(url) {
-    window.location.href = url;
+    window.location.href = BXChannel.url(url);
 }
 
 function productUrl(p) {
@@ -222,7 +222,7 @@ function getCart() {
     const raw = readStore(STORE.cart, []);
     if (!Array.isArray(raw)) return [];
     return raw.filter(x => x && x.id && Number(x.q) > 0)
-        .map(x => ({ ...x, id: Number(x.id), q: Math.min(99, Math.max(1, Math.floor(Number(x.q)))) }));
+        .map(x => ({ ...x, id: Number(x.id), q: Math.min(BXChannel.maxQty, Math.max(1, Math.floor(Number(x.q)))) }));
 }
 
 function saveCart(cart) {
@@ -241,8 +241,9 @@ async function addToCart(id, qty = 1, variant = null) {
     }
     // customization is required for this product: the details are typed on the product page
     if (prod.customizationMode === "mandatory") { toast("Please add your customization details"); goTo(productUrl(prod)); return { status: false }; }
+    qty = Math.max(qty, BXChannel.defaultQty(prod));
     const r = await Live.cart.add(prod, variant && typeof variant === "object" ? variant : null, qty, "", prod.cmp || null);
-    toast(r.status ? "Added to cart" : r.message);
+    toast(r.status ? BXChannel.addedMessage() : r.message);
     if (r.status && typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(prod, variant, qty, prod.cmp || null);
     return r;
 }
@@ -431,6 +432,7 @@ document.addEventListener("click", e => {
     function expireSession() {
         tok.clear();
         ls.del(STORE.session); ls.del(STORE.cart); ls.del(STORE.wish); ls.del(KEY.wishRows);
+        BXChannel.clearOtherStorage();
         clearSelection();
         if (typeof applyAuthState === "function") applyAuthState();
         if (typeof updateCartCount === "function") updateCartCount();
@@ -484,6 +486,7 @@ document.addEventListener("click", e => {
         const query = { ids: ids.join(",") };
         const cl = campaignLinesParam(lines);
         if (cl) query.campaign_lines = cl;
+        if (BXChannel.isWholesale) query.lines = JSON.stringify(lines.map(l => ({ product_id: l.id, quantity: l.q })));
         const r = await http("/cart/guest-refresh/", { auth: false, query });
         if (!r.ok || !r.data.status) return lines;
         const byId = new Map((r.data.data || []).map(p => [p.id, p]));
@@ -496,6 +499,7 @@ document.addEventListener("click", e => {
             const price = num(src.discount_price) || num(src.price);
             const ex = isCustomLine(l) ? num(src.customization_price != null ? src.customization_price : p.customization_price) : 0;
             const out = { ...l, p: price + ex, op: num(src.discount_price) && num(src.price) > price ? num(src.price) + ex : null, st: num(src.stock), gone: false };
+            if (BXChannel.isWholesale) { out.min = p.min_quantity; out.note = p.wholesale_note; }
             if (!out.im && p.image) out.im = abs(p.image);
             if (l.cmp) {
                 const c = cmpState.find(x => Number(x.product_id) === l.id && x.campaign === l.cmp);
@@ -585,6 +589,7 @@ document.addEventListener("click", e => {
                 lines.push(next);
             }
             saveCart(lines);
+            if (BXChannel.isWholesale) await syncCart();
             return { status: true };
         },
 
@@ -595,12 +600,13 @@ document.addEventListener("click", e => {
             qty = Math.floor(num(qty));
             if (qty <= 0) return cart.remove(key);
             if (typeof line.st === "number" && line.st > 0 && qty > line.st) { qty = line.st; }
-            line.q = Math.min(99, qty);
+            line.q = Math.min(BXChannel.maxQty, qty);
             saveCart(lines);
             if (loggedIn() && line.cid) {
                 const r = await http(`/cart/update/${line.cid}/`, { method: "POST", body: { quantity: line.q } });
                 if (!r.ok || r.data.status === false) { await syncCart(); return fail(errMsg(r.data, "Could not update the quantity")); }
             }
+            if (BXChannel.isWholesale) await syncCart();
             return { status: true };
         },
 
@@ -613,6 +619,7 @@ document.addEventListener("click", e => {
                 const r = await http(`/cart/remove/${line.cid}/`, { method: "DELETE" });
                 if (!r.ok || r.data.status === false) { await syncCart(); return fail(errMsg(r.data, "Could not remove this item")); }
             }
+            if (BXChannel.isWholesale) await syncCart();
             return { status: true };
         },
 

@@ -213,6 +213,7 @@ function apiCatalog() {
         const cat = p.category && typeof p.category === "object" ? p.category : {};
         if (window.BXTheme && p.slug && "theme" in p) BXTheme.remember(p.slug, p.theme);   // so the product page can paint its colors instantly
         return cacheProduct({
+            wholesale: p.wholesale || null,
             id: p.id, slug: p.slug, name: String(p.name || ""), category: cat.name || "", categoryId: cat.id || null,
             price, oldPrice: original > price ? original : null, rating: null,
             image: abs(p.image), emoji: "", colors: ["#1b8f8a", "#00383b"], tag, description: "", specs: {},
@@ -250,7 +251,7 @@ function apiCatalog() {
             isBestseller: !!d.is_bestseller,
             hasCustomization: !!d.has_customization, customizationMode: d.customization_mode || (d.has_customization ? "optional" : "off"),
             customizationPrice: num(d.customization_price), customizationFields: d.customization_fields || [],
-            customizationPlaceholder: d.customization_placeholder || "", gifts: d.gift_product || [], image: abs((d.images || [])[0]), fromApi: true,
+            customizationPlaceholder: d.customization_placeholder || "", gifts: d.wholesale ? [] : d.gift_product || [], wholesale: d.wholesale || null, image: abs((d.images || [])[0]), fromApi: true,
             theme: d.theme || null, campaignPricing: d.campaign_pricing || null, campaignNotice: d.campaign_notice || "", serverNow: d.server_now || "",
             sku: d.sku || "", deliveryInfo: d.delivery_info || null, hasGift: !!d.has_gift, campaignSurface: d.campaign_surface || "",
             emoji: "", colors: ["#1b8f8a", "#00383b"]
@@ -268,6 +269,9 @@ function apiCatalog() {
     async function mergeGuestData() {
         const cart = cartLines().map(l => ({ product_id: l.id, variant_id: l.vid || null, quantity: l.q, customization_note: l.cn || "", is_customized: isCustomLine(l), ...(l.cmp ? { campaign: l.cmp } : {}) }));
         const wishlist = Object.values(Live.wish.rows()).map(r => ({ product_id: r.id, variant_id: r.vid || null }));
+        const wholesale = BXChannel.guestMerge();
+        cart.push(...wholesale.cart.map(l => ({ product_id: l.id, variant_id: l.vid || null, quantity: l.q, customization_note: l.cn || "", is_customized: isCustomLine(l), channel: "wholesale" })));
+        wishlist.push(...wholesale.wishlist.map(r => ({ product_id: r.id, variant_id: r.vid || null, channel: "wholesale" })));
         if (cart.length || wishlist.length) {
             await http("/cart-wishlist/merge/", { method: "POST", body: { cart, wishlist } });
         }
@@ -281,6 +285,7 @@ function apiCatalog() {
         writeSession(prof.phone || phone, realName(prof.name, prof.phone || phone), prof.email);
         await mergeGuestData();
         ls.del(STORE.cart); ls.del(STORE.wish); ls.del(KEY.wishRows);
+        BXChannel.clearWholesaleStorage();
         await Promise.all([syncCart(), syncWish()]);
         if (typeof window.bxIdentify === "function") window.bxIdentify(showPhone(prof.phone || phone), prof.name);
         return { status: true, isNewUser: !!r.data.is_new_user };

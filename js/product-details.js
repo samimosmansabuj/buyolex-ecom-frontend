@@ -169,7 +169,7 @@ async function renderProduct() {
     if (meta) meta.setAttribute("content", d.shortDescription || p.name);
 
     const groups = optionGroups(p.variants);
-    const S = { sel: {}, qty: 1, img: 0, custom: false };
+    const S = { sel: {}, qty: p.wholesale ? p.wholesale.min_quantity : 1, img: 0, custom: false };
     const defaultVariant = () => p.variants.find(v => v.id === p.defaultVariantId) || p.variants.find(v => v.stock > 0) || p.variants[0];
 
     const current = () => p.variants.find(v => groups.every(g => v.attributes[g.name] === S.sel[g.name])) || null;
@@ -243,11 +243,16 @@ async function renderProduct() {
                 else if (stock <= 0 || left <= stock) { stock = Math.min(stock || left, left); campaignLimited = true; }
             }
         }
+        const maxQ = Math.max(1, Math.min(BXChannel.maxQty, stock > 0 ? stock : 1));
+        S.qty = Math.min(Math.max(BXChannel.floor(p), S.qty), maxQ);
+        if (p.wholesale) {
+            const unit = BXChannel.unitPrice(p.wholesale, S.qty);
+            price = unit === null ? Number(p.wholesale.slabs[0].price) : unit;
+            old = null;
+        }
         if (extra > 0) { price += extra; if (old) old += extra; }
         const customBtn = document.querySelector('#customize [data-mode="custom"]');
         if (customBtn) customBtn.textContent = customExtra(v) > 0 ? `Customized (+${fmt(customExtra(v))})` : "Customized";
-        const maxQ = Math.max(1, Math.min(99, stock > 0 ? stock : 1));
-        S.qty = Math.min(Math.max(1, S.qty), maxQ);
         const unpicked = p.hasVariants && !v;
         const note = unpicked ? `<span class="stock">Select an option</span>`
             : campaignSoldOut ? `<span class="stock out">✕ Campaign stock finished</span> <a href="${esc("product-details.html?slug=" + encodeURIComponent(p.slug))}">Buy at the regular price →</a>`
@@ -267,9 +272,10 @@ async function renderProduct() {
             }).join("") + `</div></div>`).join("");
 
         $("#buyTop").innerHTML = cmpNotice + cmpBox +
-            `<div class="price">${fmt(price)}${old ? `<s>${fmt(old)}</s>` : ""}${old ? `<em class="off">-${Math.round((1 - price / old) * 100)}%</em>` : ""}</div>` + opts;
+            `<div class="price">${fmt(price)}${old ? `<s>${fmt(old)}</s>` : ""}${old ? `<em class="off">-${Math.round((1 - price / old) * 100)}%</em>` : ""}${p.wholesale ? `<small class="bx-ws-unit">per piece</small>` : ""}</div>` +
+            (p.wholesale ? BXChannel.productInfo(p.wholesale, S.qty) : "") + opts;
         $("#buyBottom").innerHTML =
-            `<div class="buy"><div class="qty g"><button id="mn" aria-label="Decrease">−</button><span id="qn">${S.qty}</span><button id="pl" aria-label="Increase">+</button></div>` +
+            `<div class="buy"><div class="qty g"><button id="mn" aria-label="Decrease">−</button>${p.wholesale ? BXChannel.quantityInput(S.qty, 'id="qn"') : `<span id="qn">${S.qty}</span>`}<button id="pl" aria-label="Increase">+</button></div>` +
             `<button class="cta" id="ad"${stock <= 0 ? " disabled" : ""}>Add to cart</button>` +
             `<button class="ghost g" id="buyNow"${stock <= 0 ? " disabled" : ""}>Buy now</button>` +
             `<button class="heart2 g" id="wishBtn" aria-label="Save to wishlist">${Live.wish.has(p.id, v ? v.id : null) ? "♥" : "♡"}</button></div>` +
@@ -481,11 +487,11 @@ async function renderProduct() {
         const th = e.target.closest("[data-th]");
         if (th) { S.img = Number(th.dataset.th); paintGallery(); return; }
 
-        if (e.target.closest("#mn")) { S.qty = Math.max(1, S.qty - 1); return paintBuy(); }
+        if (e.target.closest("#mn")) { S.qty = Math.max(BXChannel.floor(p), S.qty - 1); return paintBuy(); }
         if (e.target.closest("#pl")) {
             const stock = stockOf(current());
             if (stock > 0 && S.qty >= stock) return toast(`Only ${stock} in stock`);
-            S.qty = Math.min(99, S.qty + 1); return paintBuy();
+            S.qty = Math.min(BXChannel.maxQty, S.qty + 1); return paintBuy();
         }
 
         if (e.target.closest("#shareBtn")) return shareProduct(p.name);
@@ -504,7 +510,7 @@ async function renderProduct() {
             const custom = readCustom();
             if (!custom.ok) return;
             const r = await Live.cart.add(p, v, S.qty, custom.custom, cmpOpts(v));
-            toast(r.status ? "Added to cart" : r.message);
+            toast(r.status ? BXChannel.addedMessage() : r.message);
             if (r.status && typeof window.bxTrackAddToCart === "function") window.bxTrackAddToCart(p, v, S.qty, cmpOpts(v));
             return;
         }
@@ -525,6 +531,12 @@ async function renderProduct() {
         }
     });
 
+
+    root.addEventListener("change", e => {
+        if (e.target.id !== "qn") return;
+        S.qty = Math.floor(Number(e.target.value)) || 1;
+        paintBuy();
+    });
 
     $$(".ptab-nav button").forEach(b => b.addEventListener("click", () => {
         $$(".ptab-nav button").forEach(x => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-selected", String(on)); });

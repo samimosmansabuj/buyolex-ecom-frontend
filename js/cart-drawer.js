@@ -15,10 +15,10 @@ function renderCartDrawer() {
         const v = cartLineView(x);
         const custom = isCustomLine(x) ? `<small class="line-note">✏️ ${x.cn ? esc(x.cn) : "Customized"}</small>` : "";
         return `<div class="dl"><label class="sel"><input type="checkbox" data-ds="${i}"${isSelected(x) ? " checked" : ""}${v.gone ? " disabled" : ""} aria-label="Select ${esc(v.name)}"></label><a class="t" href="${esc(v.href)}" style="${gradStyle(v)}">${thumbInner(v)}</a>` +
-            `<div class="i"><b>${esc(v.name)}</b><span>${fmt(v.price)}${v.variant ? " · " + esc(v.variant) : ""}</span>${campaignLineTag(x)}${custom}` +
+            `<div class="i"><b>${esc(v.name)}</b><span>${fmt(v.price)}${v.variant ? " · " + esc(v.variant) : ""}</span>${campaignLineTag(x)}${custom}${x.note ? `<small class="bx-ws-note">${esc(x.note)}</small>` : ""}` +
             `</div>` +
             `<div class="dr"><button type="button" class="rm-ico" data-dr="${i}" aria-label="Remove ${esc(v.name)}" title="Remove"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6"/></svg></button>` +
-            `<div class="qty g"><button type="button" data-dm="${i}" aria-label="Decrease">−</button><span>${x.q}</span><button type="button" data-dp="${i}" aria-label="Increase">+</button></div></div></div>`;
+            `<div class="qty g"><button type="button" data-dm="${i}" aria-label="Decrease">−</button>${BXChannel.lineQuantity(x)}<button type="button" data-dp="${i}" aria-label="Increase">+</button></div></div></div>`;
     }).join("");
 
     $("#cartDrawerSub").textContent = fmt(cartSubtotal(selectedLines(cart)));
@@ -33,7 +33,7 @@ document.addEventListener("click", e => {
     if (!x) return;
     const key = Live.lineKey(x);
     if (t.dataset.dr !== undefined) Live.cart.remove(key);
-    else if (t.dataset.dm !== undefined) { if (x.q > 1) Live.cart.setQty(key, x.q - 1); }
+    else if (t.dataset.dm !== undefined) { if (x.q > (x.min || 1)) Live.cart.setQty(key, x.q - 1); }
     else if (x.st > 0 && x.q >= x.st) toast(`Only ${x.st} in stock`);
     else Live.cart.setQty(key, x.q + 1);
 });

@@ -7,7 +7,7 @@ function productCard(p, opts = {}) {
         `<div class="img" style="${gradStyle(p)}">${media}</div>` +
         `<h3>${esc(p.name)}</h3>` +
         `<div class="meta">${p.rating ? "★ " + p.rating + " · " : ""}${esc(p.category)}</div>` +
-        `<div class="pr"><span><b>${fmt(p.price)}</b>${p.oldPrice ? `<s>${fmt(p.oldPrice)}</s>` : ""}</span>` +
+        `<div class="pr"><span><b>${fmt(p.price)}</b>${p.wholesale ? BXChannel.cardPrice(p) : ""}${p.oldPrice ? `<s>${fmt(p.oldPrice)}</s>` : ""}</span>` +
         (opts.noAdd ? "" : `<button data-a="${p.id}" aria-label="Add ${esc(p.name)} to cart">+</button>`) + `</div></a>`;
 }
 
